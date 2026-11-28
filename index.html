@@ -46184,6 +46184,7 @@ addEventListener("keydown", e => { if (e.key.toLowerCase() !== "e" || e.repeat |
   setInterval(() => { if (!started || !mkInMarket()) { if (!h.hidden) h.hidden = true; MKH.near = -1; MKH.nearBoard = false; MKH.hintKey = ""; if (!started || !MP.room) mkHallShow(false); } }, 500); })();
 if (TEST) window.__mkh = { MKH, MK_HALL };
 
+
 /* ================= SPECIAL ABILITIES (Petra 2026-11-24) =================
    One self-contained module. Number keys 1-0 trigger abilities, each with its own recharge time; an ability bar shows them.
    Always-on abilities need no key. Old keys still work (Q Bloom / Q melt / U sunbathe): they are just on the bar too.
@@ -47396,7 +47397,9 @@ const AFFINITY = {   /* Petra 2026-11-28 (final trimmed list): at most 2 per cre
   lumivuu: { light: 5, astral: 3 }, astrylita: { astral: 5, water: 3 }, myntisa: { water: 5, spirit: 5 }, amerta: { light: 4 }, riluuta: { water: 4 },
   miratera: { spirit: 4 }, parelia: { water: 4 }, foluxia: { nature: 5 }, heratitha: { air: 4 }, vonaxi: { fire: 5 }, stolira: { stone: 5 }, crytila: { stone: 5 }, latizir: { stone: 4 },
   /* creatures still in development (looked up by kind OR by display name) */
-  waviria: { water: 5 }, stomiril: { air: 3, water: 3 } };   /* Stomiril = the storm dragon */
+  waviria: { water: 5 }, stomiril: { air: 3, water: 3 },   /* Stomiril = the storm dragon */
+  /* greenhouse shop creatures (keys as in shop-src/shop.js; Petra 2026-11-28) */
+  petirretti: { nature: 4, spirit: 3 }, whale: { astral: 4, air: 2 }, serpent: { stone: 4 }, swan: { light: 4 } };
 /* rules by kind or by the creature's name (lower case). A creature not listed anywhere can have full magic with no affinity. */
 const kname = k => (CREATURES[k] && CREATURES[k].name || "").toLowerCase();
 const affOf = k => AFFINITY[k] || AFFINITY[kname(k)] || null;
