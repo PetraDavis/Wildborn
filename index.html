@@ -42873,6 +42873,7 @@ const KINDS = {
   prowler:{ make: makeProwler, predator: true, hp: 300, name: "Shadeprowler", dmg: 55 },
 };
 function spawnCritter(kind, far) {
+  if (KINDS[kind].spawn) return KINDS[kind].spawn(far);   /* the new hunters (hunters.js) choose their own land */
   const me = player; let x, z, tries = 0;
   do { if (kind === "seafish") { const a = rnd() * 6.283, r = 35 + rnd() * 260; x = me.x + Math.cos(a) * r; z = me.z + Math.sin(a) * r; if (tries > 30 || H(x, z) > -2.5) { x = WG.x0 + 200 + rnd() * (WG.x1 - WG.x0 - 400); z = WG.z0 + 200 + rnd() * (WG.z1 - WG.z0 - 400); } }
        else if (kind === "fish") { x = (-180 + rnd() * 720) * WS; z = RZ(x) + (rnd() - 0.5) * 3 * (1 + 1.4 * JK(x, RZ(x))); }
@@ -43780,6 +43781,7 @@ function updateCritters(dt) {
     if (!c.alive) { c.respawn -= dt; if (c.respawn <= 0 && spawnBudget-- > 0) { const i = critters.indexOf(c); critters.splice(i, 1); spawnCritter(c.kind, true); } return; }
     if (c.frozenT > 0) { c.frozenT -= dt; return; }   /* frozen by a Yxae's Bloom */
     const dx = c.x - player.x, dz = c.z - player.z, d = Math.hypot(dx, dz), away = Math.atan2(dz, dx), toMe = away + Math.PI;
+    if (c.K.ai) { c.t -= dt; if (c.cool > 0) c.cool -= dt; c.K.ai(c, dt, d, away, toMe); return; }   /* the new hunters (hunters.js) */
     if (d > 320 && c.kind !== "moth" && c.kind !== "fish" && c.kind !== "seafish" && rnd() < dt * 0.08 && spawnBudget-- > 0) { const i = critters.indexOf(c); critters.splice(i, 1); scene.remove(c.g); spawnCritter(c.kind, true); return; }   /* animals far away wander back into your part of the world */
     c.t -= dt; if (c.cool > 0) c.cool -= dt;
     if (c.kind === "seafish") {   /* reef darters: wander through the open sea between the floor and the surface, dart away from a fast swimmer */
@@ -43920,7 +43922,7 @@ function begin(fresh) { clearHerd(); HERD.cd = 25;
   clearBabyMeshes(); if (fresh) { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} Object.assign(player, { baby: null, babyHint: false, nestMat: 0, x: startSpot().x, z: startSpot().z, face: -1.2, stage: 0, growth: 0, food: 80, water: 75, hp: 0, bed: null, home: null }); tod = 0.79; setStage(0); player.hp = maxHp(); }
   player.y = H(player.x, player.z); camYaw = camBehind(player.face); player.home = player.home ?? null; camSnap = true;
   started = true; $("start").hidden = true; ["me", "where", "keys"].forEach(id => $(id).hidden = false);
-  const N = { hop: 90, fish: 45, seafish: 70, moth: 60, beetle: 50, hart: 22, hawk: 5, prowler: 8 }; for (const k in N) for (let i = 0; i < N[k]; i++) spawnCritter(k);
+  const N = { hop: 90, fish: 45, seafish: 70, moth: 60, beetle: 50, hart: 22, hawk: 5, prowler: 8 }; for (const k in N) for (let i = 0; i < N[k]; i++) spawnCritter(k); if (self.WB_HUNTERS) try { WB_HUNTERS.spawnAll(); } catch (e) { console.warn("hunters", e); }
   // a few puffhops close by, so the first hunt is quick
   for (let i = 0; i < 6; i++) { const c = spawnCritter("hop"); const a = player.face + (rnd() - 0.5) * 1.6, r = 10 + rnd() * 8; c.x = player.x + Math.cos(a) * r; c.z = player.z + Math.sin(a) * r; if (!okSpot(c.x, c.z, 8)) { c.x = player.x + 6; c.z = player.z + 12; } }
   toast("You hatched!", player.stage === 0 && player.growth < 1 ? "Find food and water to grow. Press H for help." : "Welcome back to the meadow.", 4.5);
@@ -49217,6 +49219,371 @@ if (typeof mkSuggest === "function") { const _f = mkSuggest; mkSuggest = functio
 if (typeof mkDesc === "function") { const _f = mkDesc; mkDesc = function (it) { const t = _f(it); try { const nm = it && it.t === "c" && it.d && mutNames(it.d.l && it.d.l.m); if (nm && nm.length) return t + " · Mutations: " + nm.join(", "); } catch (e) {} return t; }; }
 if (typeof mkStatLines === "function") { const _f = mkStatLines; mkStatLines = function (it) { const rows = _f(it); try { if (it && it.t === "c" && Array.isArray(rows)) { const nm = mutNames(it.d.l && it.d.l.m); rows.push(["Mutations", nm.length ? nm.join(", ") : "None"]); } } catch (e) {} return rows; }; }
 window.__MUT = { MUT_LOOK, MUT_EXTRA, MUT_STAT, mutRoll, mutClean, mutApply, mutValue, mutNames, mutTick, run: (name, ...a) => ({ begin, layEgg, hurt, showSlots, updatePlayer, mkSuggest: typeof mkSuggest === "function" ? mkSuggest : null, mkDesc: typeof mkDesc === "function" ? mkDesc : null, mkStatLines: typeof mkStatLines === "function" ? mkStatLines : null, mkFromSlot: typeof mkFromSlot === "function" ? mkFromSlot : null, mkCleanItem: typeof mkCleanItem === "function" ? mkCleanItem : null })[name](...a) };
+
+/* ================= NEW HUNTERS (Petra 2026-11-29 "publish": the 8 new predators from the "Design new predators" thread) =================
+   Models: predators-src/simple.js (only the 8 make* functions and the helpers cone, legRow, jawOn; the game already has std, furM, sphere, mesh, anim, bake).
+   Each hunter lives in its own land and has its own way of hunting. They are normal critters with K.predator, so kills count for the godhood
+   "beat 5 hunters" quest. game.js calls K.spawn (where it appears) and K.ai (what it does each frame). Shelters (caves, hollow trees) stay safe inside. */
+(function () {
+const cone = (r, h, m, s = 6) => mesh(new THREE.ConeGeometry(r, h, s), m);
+const legRow = (g, pts, top, len, r0, r1, m, foot) => { const lg = new THREE.CylinderGeometry(r1, r0, len, 6); lg.translate(0, -len / 2, 0);
+  return pts.map(([x, z]) => { const l = anim(mesh(lg, m)); l.position.set(x, top, z); g.add(l); if (foot) { const p = sphere(foot, m, 6, 4); p.scale.set(1.4, 0.6, 1); p.position.y = -len; l.add(p); } return l; }); };
+const jawOn = (g, m, x, y, w, l) => { const j = anim(new THREE.Group()); j.position.set(x, y, 0); const s = sphere(1, m, 10, 6); s.scale.set(l, w * 0.35, w); s.position.x = l * 0.85; j.add(s); g.add(j); g.userData.jaw = j; return j; };
+
+/* THORNBACK STALKER: forest, a low mossy-green cat with dark rosettes, leaf thorns down its back, amber eyes */
+function makeStalker() {
+  const g = new THREE.Group(), coat = furM("#6f7a43"), belly = furM("#cfc59c"), dark = std("#2f3a1c"), leaf = std("#5f8a34"), tip = std("#a0402a"), eye = std("#ffd070", { em: "#ffa030", ei: 1.4 });
+  const b = sphere(0.44, coat, 14, 10); b.scale.set(2.1, 0.8, 0.78); b.position.y = 0.82; g.add(b);
+  const bl = sphere(0.34, belly, 10, 8); bl.scale.set(1.9, 0.65, 0.7); bl.position.y = 0.7; g.add(bl);
+  for (let i = 0; i < 10; i++) { const s = sphere(0.07, dark, 6, 4); s.scale.set(1.4, 1, 0.4); const sd = i % 2 ? 1 : -1; s.position.set(-0.7 + i * 0.15, 0.85 + (i % 3) * 0.07, sd * 0.33); g.add(s); }
+  const h = sphere(0.3, coat, 12, 8); h.scale.set(1.2, 0.95, 1.0); h.position.set(1.05, 1.0, 0); g.add(h);
+  const sn = sphere(0.15, belly, 8, 6); sn.scale.set(1.3, 0.75, 1); sn.position.set(1.32, 0.92, 0); g.add(sn);
+  const ns = sphere(0.05, dark, 6, 4); ns.position.set(1.48, 0.97, 0); g.add(ns);
+  jawOn(g, belly, 1.12, 0.86, 0.13, 0.2);
+  [-1, 1].forEach(s => { const e = sphere(0.06, eye, 8, 6); e.scale.set(1, 0.8, 1); e.position.set(1.25, 1.08, 0.18 * s); g.add(e);
+    const ear = cone(0.1, 0.24, coat, 5); ear.position.set(0.95, 1.3, 0.17 * s); ear.rotation.x = 0.3 * s; g.add(ear);
+    const el = sphere(0.05, leaf, 6, 4); el.scale.set(0.5, 1.4, 0.3); el.position.set(0.95, 1.46, 0.21 * s); g.add(el); });
+  for (let i = 0; i < 8; i++) { const hh = 0.14 + 0.08 * Math.sin(Math.PI * (i + 0.5) / 8), c = cone(0.07, hh, leaf, 4); c.scale.z = 0.35; c.position.set(-0.65 + i * 0.18, 1.12 + Math.sin(Math.PI * (i + 0.5) / 8) * 0.05 + hh / 2, 0); c.rotation.z = 0.5; g.add(c);
+    const t = cone(0.03, 0.06, tip, 4); t.scale.z = 0.35; t.position.set(c.position.x - Math.sin(0.5) * hh * 0.55, c.position.y + Math.cos(0.5) * hh * 0.45, 0); t.rotation.z = 0.5; g.add(t); }
+  const tailG = new THREE.CylinderGeometry(0.04, 0.09, 1.4, 6); tailG.translate(0, -0.7, 0);
+  const tl = anim(mesh(tailG, coat)); tl.position.set(-0.85, 0.95, 0); tl.rotation.z = -1.1; g.add(tl); g.userData.tail = tl;
+  for (let k = 0; k < 3; k++) { const l = sphere(0.08, leaf, 6, 4); l.scale.set(0.5, 1.4, 0.3); l.position.set(0.05 * (k - 1), -1.42, 0); l.rotation.z = (k - 1) * 0.6; tl.add(l); }
+  g.userData.legs = legRow(g, [[0.6, 0.2], [0.6, -0.2], [-0.62, 0.2], [-0.62, -0.2]], 0.75, 0.75, 0.1, 0.075, coat, 0.1);
+  return bake(g);
+}
+/* PACKRUNNER: plains, a lean gold wolf-like hunter with dark stripes, a dark mask, teal eyes and teal ear tips; packs of 3 or 4 */
+function makePackrunner() {
+  const g = new THREE.Group(), coat = furM("#c9a35a"), belly = furM("#efe4c8"), dark = std("#3a2a1a"), teal = std("#5ff0d8", { em: "#3ad8c0", ei: 1.2 }), eye = std("#a8ffe8", { em: "#5ff0d8", ei: 1.6 });
+  const b = sphere(0.32, coat, 14, 10); b.scale.set(2.0, 0.85, 0.75); b.position.y = 0.72; g.add(b);
+  const bl = sphere(0.25, belly, 10, 8); bl.scale.set(1.9, 0.7, 0.7); bl.position.y = 0.62; g.add(bl);
+  for (let i = 0; i < 5; i++) { const st = mesh(new THREE.TorusGeometry(0.24, 0.035, 5, 10, Math.PI), dark); st.position.set(-0.4 + i * 0.17, 0.74, 0); st.rotation.y = Math.PI / 2; st.scale.set(1, 0.95, 1); g.add(st); }
+  const ch = sphere(0.2, belly, 10, 8); ch.scale.set(1, 1.1, 0.9); ch.position.set(0.5, 0.75, 0); g.add(ch);
+  const h = sphere(0.2, coat, 12, 8); h.scale.set(1.2, 0.95, 0.95); h.position.set(0.78, 0.95, 0); g.add(h);
+  const sn = sphere(0.1, coat, 8, 6); sn.scale.set(1.9, 0.75, 0.85); sn.position.set(1.0, 0.89, 0); g.add(sn);
+  const mk2 = sphere(0.09, dark, 8, 6); mk2.scale.set(1.8, 0.5, 0.8); mk2.position.set(1.01, 0.93, 0); g.add(mk2);
+  const ns = sphere(0.04, dark, 6, 4); ns.position.set(1.18, 0.9, 0); g.add(ns);
+  jawOn(g, belly, 0.86, 0.85, 0.08, 0.15);
+  [-1, 1].forEach(s => { const m = sphere(0.075, dark, 8, 6); m.scale.set(1.2, 0.7, 0.6); m.position.set(0.9, 1.0, 0.11 * s); g.add(m);
+    const e = sphere(0.04, eye, 6, 4); e.scale.set(1.2, 0.8, 1); e.position.set(0.94, 1.0, 0.14 * s); g.add(e);
+    const ear = cone(0.07, 0.26, coat, 5); ear.position.set(0.7, 1.2, 0.1 * s); ear.rotation.x = 0.15 * s; g.add(ear);
+    const et = cone(0.035, 0.08, teal, 5); et.position.set(0.7, 1.32, 0.115 * s); et.rotation.x = 0.15 * s; g.add(et); });
+  const tailG = new THREE.CylinderGeometry(0.06, 0.11, 0.7, 6); tailG.translate(0, -0.35, 0);
+  const tl = anim(mesh(tailG, coat)); tl.position.set(-0.6, 0.78, 0); tl.rotation.z = -0.9; g.add(tl); g.userData.tail = tl;
+  const tt = sphere(0.1, dark, 6, 4); tt.scale.set(1, 1.5, 1); tt.position.y = -0.72; tl.add(tt);
+  g.userData.legs = legRow(g, [[0.42, 0.13], [0.42, -0.13], [-0.45, 0.13], [-0.45, -0.13]], 0.66, 0.66, 0.065, 0.05, coat, 0.07);
+  return bake(g);
+}
+/* DUNE SNAPPER: desert, a low sandy lizard with orange bands, a wide flat head and huge jaw, eyes on bumps, two rows of spines */
+function makeSnapper() {
+  const g = new THREE.Group(), skin = std("#d9b47c", { x: { roughness: 0.6 } }), band = std("#a3532a"), belly = std("#f2e4c4"), spine = std("#e6c993"), tipM = std("#4e2a16"), eye = std("#ffd070", { em: "#ffa030", ei: 1.4 }), tooth = std("#f6f0e0");
+  const b = sphere(0.4, skin, 16, 10); b.scale.set(2.1, 0.5, 0.85); b.position.y = 0.32; g.add(b);
+  for (let i = 0; i < 6; i++) { const s = sphere(0.36, band, 12, 6); s.scale.set(0.13, 0.52, 0.88); s.position.set(-0.55 + i * 0.22, 0.34, 0); g.add(s); }
+  const h = sphere(0.3, skin, 14, 8); h.scale.set(1.5, 0.45, 1.15); h.position.set(1.0, 0.33, 0); g.add(h);
+  for (let i = 0; i < 6; i++) [-1, 1].forEach(s => { const t = cone(0.025, 0.08, tooth, 4); t.rotation.z = Math.PI; t.position.set(0.82 + i * 0.11, 0.24, s * (0.3 - i * 0.03)); g.add(t); });
+  jawOn(g, belly, 0.7, 0.24, 0.22, 0.36);
+  [-1, 1].forEach(s => { const bm = sphere(0.07, skin, 8, 6); bm.position.set(0.95, 0.46, 0.17 * s); g.add(bm); const e = sphere(0.045, eye, 6, 4); e.position.set(0.98, 0.5, 0.2 * s); g.add(e); });
+  for (let i = 0; i < 9; i++) [-1, 1].forEach(s => { const hh = 0.12 + 0.07 * Math.sin(Math.PI * (i + 0.5) / 9), c = cone(0.04, hh, spine, 5); c.position.set(-0.7 + i * 0.17, 0.5 + hh / 2, 0.1 * s); c.rotation.set(0.25 * s, 0, 0.4); g.add(c);
+    const t = cone(0.018, 0.05, tipM, 5); t.position.set(c.position.x - 0.4 * hh * 0.5, c.position.y + hh * 0.45, c.position.z + 0.12 * hh * s); t.rotation.copy(c.rotation); g.add(t); });
+  const tailG = new THREE.ConeGeometry(0.17, 1.6, 7); tailG.translate(0, -0.8, 0);
+  const tl = anim(mesh(tailG, skin)); tl.position.set(-0.8, 0.3, 0); tl.rotation.z = -1.5; g.add(tl); g.userData.tail = tl; g.userData.tailSide = true;
+  const lg = new THREE.CylinderGeometry(0.05, 0.07, 0.36, 6); lg.translate(0, -0.18, 0);
+  g.userData.legs = [[0.5, 0.25, 1], [0.5, -0.25, -1], [-0.45, 0.27, 1], [-0.45, -0.27, -1]].map(([x, z, s]) => { const l = anim(new THREE.Group()); l.position.set(x, 0.28, z); g.add(l);
+    const up = mesh(lg, skin); up.rotation.x = -s * 1.1; l.add(up); const lo = mesh(lg, skin); lo.position.set(0, -0.16, s * 0.32); lo.scale.y = 0.9; l.add(lo); const f = sphere(0.07, skin, 6, 4); f.scale.set(1.6, 0.4, 1.2); f.position.set(0.04, -0.47, s * 0.34); l.add(f); return l; });
+  return bake(g);
+}
+/* CAVE WEAVER: caves, a big eight-legged hunter, dark violet with a glowing teal pattern, six glowing eyes, two fangs */
+function makeWeaver() {
+  const g = new THREE.Group(), shell = std("#2e2a46", { x: { roughness: 0.3, metalness: 0.3 } }), shell2 = std("#4a4470", { x: { roughness: 0.35 } }), glowM = std("#5ff0d8", { em: "#3ad8c0", ei: 1.4 }), eye = std("#c8fff4", { em: "#7ff6ff", ei: 1.8 }), fang = std("#151220", { x: { roughness: 0.2 } });
+  const c = sphere(0.42, shell, 14, 10); c.scale.set(1.15, 0.65, 0.9); c.position.set(0.45, 1.0, 0); g.add(c);
+  const a = sphere(0.62, shell2, 16, 12); a.scale.set(1.2, 0.85, 0.95); a.position.set(-0.75, 1.18, 0); g.add(a);
+  for (let i = 0; i < 5; i++) { const sp = sphere(0.07 - i * 0.006, glowM, 6, 4); sp.scale.set(1.3, 0.5, 1); sp.position.set(-0.3 - i * 0.2, 1.68 - i * i * 0.012, 0); g.add(sp);
+    [-1, 1].forEach(s => { const q = sphere(0.05, glowM, 6, 4); q.position.set(-0.4 - i * 0.18, 1.55 - i * i * 0.015, s * (0.2 + i * 0.03)); g.add(q); }); }
+  [[0.92, 1.08, 0.08, 0.06], [0.92, 1.08, -0.08, 0.06], [0.86, 1.16, 0.17, 0.045], [0.86, 1.16, -0.17, 0.045], [0.8, 1.22, 0.07, 0.04], [0.8, 1.22, -0.07, 0.04]].forEach(([x, y, z, r]) => { const e = sphere(r, eye, 8, 6); e.position.set(x, y, z); g.add(e); });
+  jawOn(g, shell, 0.88, 0.86, 0.12, 0.08);
+  [-1, 1].forEach(s => { const f = cone(0.06, 0.26, fang, 6); f.rotation.z = Math.PI + 0.3; f.position.set(0.98, 0.76, 0.1 * s); g.add(f); });
+  const fg = new THREE.CylinderGeometry(0.045, 0.06, 1.0, 6); fg.translate(0, 0.5, 0); const tg = new THREE.CylinderGeometry(0.02, 0.045, 1.25, 6); tg.translate(0, -0.62, 0);
+  const legs = [];
+  for (let k = 0; k < 4; k++) [-1, 1].forEach(s => { const L = anim(new THREE.Group()), th = 0.9 - k * 0.55; L.position.set(0.62 - k * 0.15, 0.98, 0.28 * s); L.rotation.y = -s * th; g.add(L);
+    const fe = mesh(fg, shell); fe.rotation.x = -s * 1.0; L.add(fe); const kn = sphere(0.06, glowM, 6, 4); kn.position.set(0, 0.54, s * 0.84); L.add(kn);
+    const ti = mesh(tg, shell); ti.position.copy(kn.position); ti.rotation.x = -s * 0.45; L.add(ti); legs.push(L); });
+  g.userData.legs = legs; return bake(g);
+}
+/* FROST SHRIKE: snowy mountains, a small white hunting bird with a black mask, hooked beak, black wings with an ice-blue glowing bar */
+function makeShrike() {
+  const g = new THREE.Group(), white = std("#f2f5fa"), grey = std("#c6d2e0"), black = std("#22252e"), ice = std("#8fe6ff", { em: "#5fd0ff", ei: 1.0, x: { side: THREE.DoubleSide } }), beak = std("#2a2e38"), eye = std("#c8f4ff", { em: "#7fe0ff", ei: 1.6 });
+  const b = sphere(0.24, white, 14, 10); b.scale.set(1.8, 0.85, 0.85); g.add(b);
+  const bk = sphere(0.2, grey, 12, 8); bk.scale.set(1.8, 0.6, 0.8); bk.position.set(-0.02, 0.07, 0); g.add(bk);
+  const h = sphere(0.16, grey, 12, 8); h.position.set(0.45, 0.1, 0); g.add(h);
+  const mask = sphere(0.165, black, 12, 6); mask.scale.set(0.75, 0.4, 1.02); mask.position.set(0.47, 0.12, 0); g.add(mask);
+  const bc = cone(0.05, 0.16, beak); bc.rotation.z = -Math.PI / 2 - 0.25; bc.position.set(0.63, 0.06, 0); g.add(bc);
+  [-1, 1].forEach(s => { const e = sphere(0.035, eye, 6, 4); e.position.set(0.55, 0.14, 0.13 * s); g.add(e); });
+  for (let k = -2; k <= 2; k++) { const f = mesh(new THREE.BoxGeometry(0.42, 0.015, 0.06), k % 2 ? black : white); f.position.set(-0.55, 0.02, k * 0.04); f.rotation.y = k * 0.12; g.add(f); }
+  const shape = new THREE.Shape(); shape.moveTo(0, 0); shape.bezierCurveTo(0.35, 0.3, 0.7, 0.9, 0.25, 1.15); shape.lineTo(-0.05, 1.0); shape.lineTo(-0.2, 1.05); shape.lineTo(-0.3, 0.8); shape.bezierCurveTo(-0.45, 0.45, -0.35, 0.2, -0.25, 0);
+  const wg = new THREE.ShapeGeometry(shape, 10); wg.rotateX(Math.PI / 2); wg.scale(0.72, 1, 0.72);
+  const bar = new THREE.Shape(); bar.moveTo(-0.2, 0.35); bar.lineTo(0.3, 0.42); bar.lineTo(0.3, 0.5); bar.lineTo(-0.25, 0.45); const bgm = new THREE.ShapeGeometry(bar); bgm.rotateX(Math.PI / 2); bgm.scale(0.72, 1, 0.72);
+  const tipS = new THREE.Shape(); tipS.moveTo(0.25, 1.15); tipS.lineTo(-0.05, 1.0); tipS.lineTo(-0.2, 1.05); tipS.lineTo(-0.3, 0.8); tipS.lineTo(-0.2, 0.78); tipS.lineTo(0.3, 1.0); const tgm = new THREE.ShapeGeometry(tipS); tgm.rotateX(Math.PI / 2); tgm.scale(0.72, 1, 0.72);
+  g.userData.wings = [-1, 1].map(s => { const piv = anim(new THREE.Group()); piv.position.set(0.05, 0.06, 0.13 * s); const bm = black.clone(); bm.side = THREE.DoubleSide; const w = mesh(wg, bm); piv.add(w);
+    const br = mesh(bgm, ice); br.position.y = 0.01; piv.add(br); const t = mesh(tgm, ice); t.position.y = 0.012; piv.add(t); if (s < 0) piv.scale.z = -1; g.add(piv); return piv; });
+  return bake(g);
+}
+/* REEF LURKER: shallow reef floor, a flat sandy ambush fish with speckles, a frilly edge fin, glowing eyes on top and a huge toothy mouth */
+function makeLurker() {
+  const g = new THREE.Group(), skin = std("#b9a27a", { x: { roughness: 0.7 } }), speck = std("#5e4e36"), pale = std("#efe2c2"), fin = std("#d8c39a", { x: { transparent: true, opacity: 0.8, side: THREE.DoubleSide } }), eye = std("#e8ff9a", { em: "#c8ff5a", ei: 1.6 }), mouth = std("#4a1e2a"), tooth = std("#f2ead6");
+  const b = sphere(0.6, skin, 18, 10); b.scale.set(1.75, 0.32, 1.35); b.position.y = 0.2; g.add(b);
+  const rim = mesh(new THREE.TorusGeometry(0.78, 0.06, 4, 28), fin); rim.rotation.x = Math.PI / 2; rim.scale.set(1.3, 1.0, 0.4); rim.position.set(-0.05, 0.16, 0); g.add(rim);
+  for (let i = 0; i < 26; i++) { const a = i * 2.4, r = 0.15 + (i % 7) * 0.09, s = sphere(0.035 + (i % 3) * 0.015, i % 4 ? speck : pale, 6, 4); s.scale.y = 0.3; s.position.set(Math.cos(a) * r * 1.5 - 0.1, 0.38 - r * r * 0.25, Math.sin(a) * r * 1.1); g.add(s); }
+  const mo = sphere(0.4, mouth, 12, 6); mo.scale.set(0.3, 0.25, 1.4); mo.position.set(0.98, 0.2, 0); g.add(mo);
+  for (let i = -4; i <= 4; i++) { const t = cone(0.025, 0.1, tooth, 4); t.rotation.z = Math.PI; t.position.set(1.02 - Math.abs(i) * 0.02, 0.22, i * 0.1); g.add(t); }
+  jawOn(g, skin, 0.75, 0.17, 0.5, 0.28);
+  [-1, 1].forEach(s => { const bm = sphere(0.09, skin, 8, 6); bm.scale.y = 0.8; bm.position.set(0.55, 0.38, 0.2 * s); g.add(bm); const e = sphere(0.06, eye, 8, 6); e.position.set(0.58, 0.45, 0.2 * s); g.add(e); });
+  const tailG = new THREE.CylinderGeometry(0.015, 0.06, 1.0, 5); tailG.translate(0, -0.5, 0);
+  const tl = anim(mesh(tailG, skin)); tl.position.set(-0.95, 0.2, 0); tl.rotation.z = -Math.PI / 2; g.add(tl); g.userData.tail = tl; g.userData.tailSide = true;
+  const tf = cone(0.1, 0.18, fin, 3); tf.scale.z = 0.2; tf.position.y = -1.02; tl.add(tf);
+  return bake(g);
+}
+/* TIDE SERPENT: open water, a long silver eel-serpent with a blue-grey back, glowing blue side lines, a fin frill and a toothy head */
+function makeSerpent() {
+  const g = new THREE.Group(), silver = std("#c3d0da", { x: { roughness: 0.35, metalness: 0.3 } }), back = std("#4a6276", { x: { roughness: 0.4 } }), glowM = std("#9fe0ff", { em: "#6fd0ff", ei: 1.4 }), fin = std("#9cc4dc", { em: "#5a8aaa", ei: 0.4, x: { transparent: true, opacity: 0.75, side: THREE.DoubleSide } }), eye = std("#dffaff", { em: "#9ff0ff", ei: 1.8 }), tooth = std("#f2f6ff"), mouth = std("#2a1a30");
+  const N = 16, segs = [];
+  for (let i = 0; i < N; i++) { const u = i / (N - 1), r = 0.36 * Math.sin(Math.PI * Math.min(0.95, 0.15 + u * 0.8)) + 0.12, s = anim(new THREE.Group()); s.position.set(-i * 0.5, 0, 0); g.add(s);
+    const m = sphere(r, silver, 12, 8); m.scale.set(1.6, 1, 0.78); s.add(m); const t = sphere(r * 0.92, back, 10, 6); t.scale.set(1.5, 0.6, 0.7); t.position.y = r * 0.42; s.add(t);
+    [-1, 1].forEach(sd => { const l = sphere(r * 0.12 + 0.02, glowM, 6, 4); l.scale.set(5, 0.6, 0.6); l.position.set(0, r * 0.12, sd * r * 0.74); s.add(l); });
+    if (i > 0 && i < N - 1) { const f = cone(0.16 + r * 0.25, 0.5, fin, 3); f.scale.set(1.6, 1, 0.12); f.position.set(-0.05, r * 0.85 + 0.2, 0); f.rotation.z = 0.5; s.add(f); }
+    if (i === N - 1) { const tf = cone(0.4, 0.8, fin, 3); tf.scale.z = 0.12; tf.rotation.z = Math.PI / 2; tf.position.x = -0.45; s.add(tf); }
+    segs.push(s); }
+  const h = segs[0], hd = sphere(0.34, silver, 14, 10); hd.scale.set(1.8, 0.82, 0.78); hd.position.x = 0.5; h.add(hd);
+  const ht = sphere(0.3, back, 12, 8); ht.scale.set(1.8, 0.5, 0.7); ht.position.set(0.5, 0.12, 0); h.add(ht);
+  const mo = sphere(0.2, mouth, 10, 6); mo.scale.set(2.2, 0.3, 0.9); mo.position.set(0.72, -0.08, 0); h.add(mo);
+  for (let i = 0; i < 6; i++) [-1, 1].forEach(s => { const t = cone(0.018, 0.09, tooth, 4); t.rotation.z = Math.PI; t.position.set(0.55 + i * 0.09, -0.08, s * (0.15 - i * 0.012)); h.add(t); });
+  const jw = anim(new THREE.Group()); jw.position.set(0.25, -0.12, 0); const jm = sphere(0.25, silver, 10, 6); jm.scale.set(2.2, 0.35, 0.75); jm.position.x = 0.5; jw.add(jm); h.add(jw); g.userData.jaw = jw;
+  [-1, 1].forEach(s => { const e = sphere(0.06, eye, 8, 6); e.position.set(0.78, 0.1, 0.19 * s); h.add(e); const pf = cone(0.12, 0.35, fin, 3); pf.scale.z = 0.15; pf.rotation.set(s * 1.3, 0, 2.0); pf.position.set(-0.2, -0.15, s * 0.35); h.add(pf); });
+  g.userData.segs = segs; return bake(g);
+}
+/* GLOOM JELLY: deep water at night, a huge see-through violet jellyfish with a glowing heart, frilly arms and long beaded tentacles */
+function makeJelly() {
+  const g = new THREE.Group(), bell = std("#8a5ad8", { em: "#7a4ad8", ei: 0.6, x: { transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false } }), rimM = std("#d8a8ff", { em: "#c58cff", ei: 1.2 }), heart = std("#ffb0f4", { em: "#ff8af0", ei: 1.6 }), ten = std("#b07aff", { em: "#9a6aff", ei: 0.9, x: { transparent: true, opacity: 0.85 } }), bead = std("#ff9af2", { em: "#ff8af0", ei: 1.8 }), arm = std("#c08aff", { em: "#a070ff", ei: 0.7, x: { transparent: true, opacity: 0.7, side: THREE.DoubleSide } });
+  const b = mesh(new THREE.SphereGeometry(1.25, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), bell); b.scale.y = 0.85; b.renderOrder = 3; g.add(b);
+  const rim = mesh(new THREE.TorusGeometry(1.22, 0.06, 6, 40), rimM); rim.rotation.x = Math.PI / 2; g.add(rim);
+  const ht = sphere(0.32, heart, 12, 8); ht.position.y = 0.4; g.add(ht);
+  for (let k = 0; k < 4; k++) { const l = sphere(0.14, heart, 8, 6); l.scale.set(1.6, 0.6, 0.8); l.position.set(Math.cos(k * Math.PI / 2) * 0.42, 0.35, Math.sin(k * Math.PI / 2) * 0.42); l.rotation.y = -k * Math.PI / 2; g.add(l); }
+  const tens = [], tg = new THREE.CylinderGeometry(0.012, 0.035, 5.2, 5); tg.translate(0, -2.6, 0);
+  for (let i = 0; i < 14; i++) { const a = i / 14 * Math.PI * 2, t = anim(mesh(tg, ten)); t.position.set(Math.cos(a) * 1.1, 0, Math.sin(a) * 1.1); t.userData.a = a; g.add(t);
+    for (let j = 1; j < 9; j++) { const bd = sphere(0.045, bead, 6, 4); bd.position.y = -j * 0.58; t.add(bd); } tens.push(t); }
+  const ag = new THREE.PlaneGeometry(0.4, 2.8, 1, 6); ag.translate(0, -1.4, 0); { const P = ag.attributes.position; for (let i = 0; i < P.count; i++) P.setX(i, P.getX(i) * (1 - 0.5 * -P.getY(i) / 2.8) + 0.08 * Math.sin(P.getY(i) * 6)); ag.computeVertexNormals(); }
+  for (let k = 0; k < 4; k++) { const m = anim(mesh(ag, arm)); m.position.set(Math.cos(k * Math.PI / 2 + 0.8) * 0.2, -0.05, Math.sin(k * Math.PI / 2 + 0.8) * 0.2); m.rotation.y = k * Math.PI / 2 + 0.8; m.userData.a = k * 1.7; g.add(m); tens.push(m); }
+  g.userData.tens = tens; return bake(g);
+}
+
+/* ---------------- where each hunter lives ---------------- */
+const otherLand = (x, z) => JK(x, z) > 0.5 || DK(x, z) > 0.5 || GK(x, z) > 0.5 || RK(x, z) > 0.5 || FK(x, z) > 0.5 || TK(x, z) > 0.5 || CK(x, z) > 0.5 || XK(x, z) > 0.5 || VK(x, z) > 0.5;
+const onLand = (x, z) => inWorld(x, z, 8) && riverDist(x, z) > 8 * (1 + 1.4 * JK(x, z)) && H(x, z) > 0.4;
+const SEA_OK = { lurker: (x, z) => H(x, z) < -3 && H(x, z) > -40, serpent: (x, z) => seaD(x, z) < -25 && H(x, z) < -9, jelly: (x, z) => H(x, z) < -18 };
+const LAND_OK = {
+  stalker: (x, z) => JK(x, z) > 0.6 && onLand(x, z),                                  /* the jungle (the forest land) */
+  pack: (x, z) => !otherLand(x, z) && onLand(x, z),                                     /* the open meadow plains */
+  snapper: (x, z) => DK(x, z) > 0.6 && RK(x, z) < 0.5 && oasD(x, z) > 6 && onLand(x, z), /* the desert dunes, not the oasis */
+  shrike: (x, z) => (GK(x, z) > 0.6 || XK(x, z) > 0.6) && H(x, z) > 0.4 };              /* the glacier and the crystal mountains */
+const okFor = (kind, x, z) => (LAND_OK[kind] || SEA_OK[kind] || (() => false))(x, z);
+const X0 = WG.x0 + 160, XS = WG.cs * WG.nx - 320, Z0 = WG.z0 + 160, ZS = WG.cs * WG.nz - 320;
+function findSpot(kind, near, rMin = 45, rMax = 170, nearOnly) {
+  if (kind === "weaver") { const q = SHELTERS.filter(s => s.cave), s = near ? q.sort((a, b) => Math.hypot(a.x - near.x, a.z - near.z) - Math.hypot(b.x - near.x, b.z - near.z))[0] : q[(Math.random() * q.length) | 0]; if (!s) return null;
+    const a = s.door + (Math.random() - 0.5) * 0.7, r = s.r + 2.2 + Math.random() * 1.5; return { x: s.x + Math.cos(a) * r, z: s.z + Math.sin(a) * r, home: s }; }   /* hangs by a cave's mouth (inside stays safe) */
+  if (kind === "lurker") { const ps = seaPlants.filter(p => p.y < -3 && p.y > -40); if (!ps.length) return null; let p = null;
+    if (near) { for (let i = 0; i < 60 && !p; i++) { const q = ps[(Math.random() * ps.length) | 0], d = Math.hypot(q.x - near.x, q.z - near.z); if (d > rMin && d < rMax * 2) p = q; } } if (!p) p = ps[(Math.random() * ps.length) | 0];
+    const a = Math.random() * 6.283, x = p.x + Math.cos(a) * 3, z = p.z + Math.sin(a) * 3; return H(x, z) < -2.5 ? { x, z } : { x: p.x + 1, z: p.z }; }
+  if (near) for (let i = 0; i < 50; i++) { const a = Math.random() * 6.283, r = rMin + Math.random() * (rMax - rMin), x = near.x + Math.cos(a) * r, z = near.z + Math.sin(a) * r; if (okFor(kind, x, z)) return { x, z }; }
+  if (nearOnly) return null;
+  for (let i = 0; i < 900; i++) { const x = X0 + Math.random() * XS, z = Z0 + Math.random() * ZS; if (okFor(kind, x, z)) return { x, z }; }
+  return null; }
+const PACKS = [];
+const packN = P => critters.filter(o => o.alive && o.pack === P).length;
+function makeHunter(kind, far, at, pack) {
+  const K = KINDS[kind]; let p = at || null;
+  if (kind === "pack" && !pack) { pack = PACKS.map(q => [q, packN(q)]).filter(([q, n]) => n < 4).sort((a, b) => a[1] - b[1]).map(a => a[0])[0] || null;   /* a lost packmate is replaced near its pack */
+    if (pack) for (let i = 0; i < 20 && !p; i++) { const x = pack.x + (Math.random() - 0.5) * 14, z = pack.z + (Math.random() - 0.5) * 14; if (LAND_OK.pack(x, z)) p = { x, z }; } }
+  if (!p) p = findSpot(kind, far ? player : null) || { x: player.x + 400, z: player.z + 400, lost: true };
+  const sea = !!SEA_OK[kind], c = { kind, K, x: p.x, z: p.z, y: 0, face: Math.random() * 7, state: "idle", t: Math.random() * 3, alive: true, hop: Math.random(), hp: K.hp, cool: 8 + Math.random() * 12, hx: p.x, hz: p.z, g: K.make(), home: p.home || null, lost: !!p.lost, sea };
+  if (kind === "pack") { if (!pack) { pack = { x: p.x, z: p.z, face: Math.random() * 7, t: 0, hunt: 0, cool: 0 }; PACKS.push(pack); } c.pack = pack; const used = critters.filter(o => o.alive && o.pack === pack).map(o => o.slot); c.slot = [0, 1, 2, 3].find(i => !used.includes(i)) ?? 0; }
+  if (kind === "jelly") c.depth = 0.25 + Math.random() * 0.5;
+  if (kind === "serpent") c.depth = 0.35 + Math.random() * 0.3;
+  c.y = sea ? seaY(c) : kind === "shrike" ? H(c.x, c.z) + 14 : H(c.x, c.z); c.g.position.set(c.x, c.y, c.z); c.g.visible = !c.lost;
+  scene.add(c.g); critters.push(c); return c; }
+function seaY(c) { const fl = H(c.x, c.z); if (c.kind === "lurker") return fl - (c.state === "buried" || c.state === "idle" ? 0.15 : 0); return fl + (WATER - 0.8 - fl) * (c.depth ?? 0.5); }
+
+/* ---------------- shared bits ---------------- */
+const S = () => sizeK();
+const canHunt = () => started && !player.dead && player.faint <= 0 && player.sleep === 0 && player.shelter == null && !player.under;
+const onLandNow = () => H(player.x, player.z) > -0.6 || player.y > WATER + 0.2;
+const inSea = () => player.y < WATER - 0.3 && H(player.x, player.z) < -2;
+const nearReef = (x, z, r) => seaPlants.some(p => Math.abs(p.x - x) < r && Math.abs(p.z - z) < r);
+let slowT = 0, slowK = 1, lastX = 0, lastZ = 0, lastF = -1;
+function slowMe(sec, k, chip) { slowK = slowT > 0 ? Math.min(slowK, k) : k; slowT = Math.max(slowT, sec); try { if (self.WB_STATUS) WB_STATUS.timed(chip, sec); } catch (e) {} }
+const STUCK = { id: "web", icon: "🕸️", name: "Stuck in a web", good: false, worse: true, desc: "A Cave Weaver's sticky thread holds you. Keep pulling: it breaks in a moment." };
+const STUNG = { id: "sting", icon: "🪼", name: "Stung", good: false, worse: true, desc: "A Gloom Jelly stung you. You move slowly until it wears off." };
+function frameTick(dt) {   /* once a frame: being stuck or stung holds you back (pulls part of this frame's move back) */
+  if (lastF !== T) { if (slowT > 0 && started) { slowT -= dt; if (slowT <= 0) slowK = 1; player.x = lastX + (player.x - lastX) * slowK; player.z = lastZ + (player.z - lastZ) * slowK; } lastX = player.x; lastZ = player.z; lastF = T; } }
+function bite(c, dt, reach, cd, mul = 1) { const d = Math.hypot(c.x - player.x, c.z - player.z), dy = Math.abs((c.y || 0) - player.y);
+  if (d < reach + S() && dy < 2.6 + S() && (c.bt = (c.bt || 0) - dt) <= 0) { c.bt = cd; c.atkT = 0.4; hurt(c.K.dmg * mul, c); return true; } return false; }
+function relocate(c, d) {   /* far away from you: when you come into its land it turns up somewhere around you (the same animal, no rebuilding) */
+  if (!(d > 300 || c.lost) || Math.random() > 0.02 || (c.kind === "weaver" && !c.lost)) return false;   /* weavers keep to their own cave */
+  const here = c.kind === "weaver" ? true : c.sea ? H(player.x, player.z) < -2 : okFor(c.kind, player.x, player.z); if (!here) return false;
+  const p = findSpot(c.kind, player, 70, 170, true); if (!p) return false;
+  c.x = c.hx = p.x; c.z = c.hz = p.z; if (p.home) c.home = p.home; c.lost = false; c.state = "idle"; c.inB = null; c.g.visible = true; if (c.pack) { c.pack.x = p.x; c.pack.z = p.z; } return true; }
+/* moving parts, the same way as the preview */
+function pose(c, sp, atk, dt) { const U = c.g.userData; c.atkT = Math.max(0, (c.atkT || 0) - dt); const a = atk || c.atkT > 0;
+  if (U.legs) legSwing(c, sp);
+  if (U.tail) { if (U.tailSide) U.tail.rotation.x = Math.sin(T * (a ? 9 : 3) + c.hop * 5) * 0.35; else U.tail.rotation.z = (U.tail.userData.z0 ?? (U.tail.userData.z0 = U.tail.rotation.z)) + Math.sin(T * (sp > 4 ? 9 : 2) + c.hop * 5) * 0.25; }
+  if (U.wings) U.wings.forEach((w, i) => { w.rotation.x = (i ? -1 : 1) * (Math.sin(T * 7 + c.hop * 4) * 0.55 * (c.flapK ?? 1) + (a ? 0.9 : 0)); });
+  if (U.segs) U.segs.forEach((s, i) => { const f = a ? 6 : 3; s.position.z = Math.sin(T * f - i * 0.6 + c.hop * 4) * 0.1 * i * (a ? 0.6 : 1); s.rotation.y = -Math.cos(T * f - i * 0.6 + c.hop * 4) * 0.25; });
+  if (U.tens) U.tens.forEach(m => { const q = m.userData.a; m.rotation.x = 0.12 * Math.sin(T * 0.8 + q * 2); m.rotation.z = (a ? -0.9 * (0.5 + 0.5 * Math.sin(T * 1.5)) : 0) + 0.12 * Math.cos(T * 0.7 + q * 3); });
+  if (U.jaw) U.jaw.rotation.z = a ? -(0.35 + 0.35 * Math.sin(T * 8)) * (c.jawK || 1) : 0; }
+function place(c, rx = 0, rz = 0) { c.g.position.set(c.x, c.y, c.z); c.g.rotation.set(rx, -c.face, rz, "YXZ"); }
+function hurtState(c, dt, sp) { /* bitten: jump back a moment, then fight on, or run when badly hurt */
+  if (c.state !== "hurt") return false; if (c.inB != null) huntMove(c, 3, dt, "out"); else if (!c.sea) moveAvoid(c, -3, dt, 0);
+  if (c.t <= 0) { if (c.hp < c.K.hp * 0.3) { c.state = "flee"; c.t = 5; } else { c.state = "chase"; c.t = 8; } } return true; }
+function fleeState(c, dt, away, sp) { if (c.state !== "flee") return false; c.face = angLerp(c.face, away, dt * 4); if (c.sea) seaMove(c, sp, dt); else huntMove(c, sp, dt, "out");
+  if (c.t <= 0) { c.state = "idle"; c.cool = 40; c.hp = Math.min(c.K.hp, c.hp + c.K.hp * 0.25); } return true; }
+function seaMove(c, sp, dt, minDepth = 2.5) { const nx = c.x + Math.cos(c.face) * sp * dt, nz = c.z + Math.sin(c.face) * sp * dt; if (H(nx, nz) > -minDepth) { c.face += Math.PI * (0.5 + Math.random() * 0.5); return; } c.x = nx; c.z = nz; }
+
+/* ---------------- each hunter ---------------- */
+const AI = {
+  /* THORNBACK STALKER: creeps up on you, crouches and wiggles, then pounces. If you turn and look at it first, it gives up. */
+  stalker(c, dt, d, away, toMe) { const s = S(), looking = Math.cos(player.face - Math.atan2(c.z - player.z, c.x - player.x)) > 0.8;
+    if (hurtState(c, dt) || fleeState(c, dt, away, 9)) { c.y = huntY(c); pose(c, 5, false, dt); place(c); return; }
+    let sp = 0;
+    if (c.state === "idle" || c.state === "wander") { if (c.t <= 0) { c.t = 2 + Math.random() * 4; c.face += (Math.random() - 0.5) * 2; c.state = Math.random() < 0.6 ? "wander" : "idle"; } if (c.state === "wander") { sp = 1.6; moveAvoid(c, sp, dt, 4); }
+      if (canHunt() && onLandNow() && c.cool <= 0 && d < (keys.c ? 10 : 24)) { c.state = "stalk"; c.t = 25; } }
+    else if (c.state === "stalk") { c.face = angLerp(c.face, toMe, dt * 3); sp = player.drink || player.eatT > 0 ? 2.6 : 1.6; moveAvoid(c, sp, dt, 0);
+      if (looking && d < 16 && d > 5) { c.state = "wander"; c.t = 3; c.cool = 25; c.face = away; }   /* spotted: it slinks off */
+      else if (d < 6 + s) { c.state = "crouch"; c.t = 0.9; } else if (c.t <= 0 || d > 40 || !canHunt()) { c.state = "wander"; c.cool = 15; } }
+    else if (c.state === "crouch") { c.face = angLerp(c.face, toMe, dt * 6); if (c.t <= 0) { c.state = "pounce"; c.t = 0.7; } }
+    else if (c.state === "pounce") { sp = 13; huntMove(c, d > 1.2 ? sp : 0, dt, "chase"); if (bite(c, dt, 1.8, 1.2, 1.3) || c.t <= 0) { c.state = "chase"; c.t = 7; } }
+    else if (c.state === "chase") { c.face = angLerp(c.face, toMe, dt * 5); sp = d > 1.8 ? 7.8 : 0; huntMove(c, sp, dt, "chase"); if ((player.inside ?? -1) === (c.inB ?? -1)) bite(c, dt, 1.7, 1.2);
+      if (c.t <= 0 || d > 34 || !canHunt()) { c.state = "wander"; c.t = 3; c.cool = 25; } }
+    else c.state = "wander";
+    if (c.inB != null && (c.state === "wander" || c.state === "idle")) huntMove(c, 4, dt, "out");
+    c.y = huntY(c); const crouch = c.state === "crouch" || c.state === "stalk"; pose(c, sp, c.state === "pounce", dt);
+    c.g.position.set(c.x, c.y - (crouch ? 0.18 : 0), c.z); c.g.rotation.set(0, -c.face, c.state === "crouch" ? Math.sin(T * 14) * 0.04 : c.state === "pounce" ? 0.12 : 0, "YXZ"); },
+
+  /* PACKRUNNER: one alone is weak; the pack chases you together and spreads out around you */
+  pack(c, dt, d, away, toMe) { const P = c.pack, s = S(); if (P && !(P.nnT > 0)) { P.nn = packN(P); P.nnT = 1; } if (P) P.nnT -= dt;
+    if (hurtState(c, dt) || fleeState(c, dt, away, 10)) { c.y = huntY(c); pose(c, 6, false, dt); place(c); return; }
+    let sp = 0;
+    if (P && P.hunt > 0 && c.state !== "chase") { c.state = "chase"; c.t = P.hunt; }
+    if (c.state === "chase") { const mates = critters.filter(o => o.alive && o.pack === P), n = Math.max(1, mates.length), i = mates.indexOf(c), base = Math.atan2(c.z - player.z, c.x - player.x);
+      const ang = Math.atan2(player.z - (P ? P.z : c.z), player.x - (P ? P.x : c.x)) + Math.PI + (i - (n - 1) / 2) * (Math.PI * 2 / Math.max(3, n)), ring = d > 7 ? 2.5 : 1.2;   /* each takes its own side */
+      const tx = player.x + Math.cos(ang) * ring, tz = player.z + Math.sin(ang) * ring; c.face = angLerp(c.face, d < 3 ? toMe : Math.atan2(tz - c.z, tx - c.x), dt * 6);
+      sp = d > 1.6 ? 8.6 : 0; huntMove(c, sp, dt, "chase"); if ((player.inside ?? -1) === (c.inB ?? -1)) bite(c, dt, 1.4, 1.3);
+      if (c.t <= 0 || d > 40 || !canHunt()) { c.state = "idle"; c.t = 2; c.cool = 30; if (P) { P.hunt = 0; P.cool = 30; } } }
+    else { /* wander as a pack around the leader spot */
+      if (P) { P.t -= dt / (P.nn || 1); if (P.t <= 0) { P.t = 3 + Math.random() * 4; P.face += (Math.random() - 0.5) * 1.5; } P.cool = Math.max(0, (P.cool || 0) - dt / (P.nn || 1));
+        const nx = P.x + Math.cos(P.face) * 1.5 * dt / (P.nn || 1), nz = P.z + Math.sin(P.face) * 1.5 * dt / (P.nn || 1); if (LAND_OK.pack(nx, nz)) { P.x = nx; P.z = nz; } else P.face += 1.2;
+        const ox = P.x + Math.cos(c.slot * 2.1) * 4, oz = P.z + Math.sin(c.slot * 2.1) * 4, dd = Math.hypot(ox - c.x, oz - c.z);
+        if (dd > 60 && d > 90) { c.x = ox; c.z = oz; } else if (dd > 1.5) { c.face = angLerp(c.face, Math.atan2(oz - c.z, ox - c.x), dt * 3); sp = Math.min(6, 1.4 + dd * 0.3); moveAvoid(c, sp, dt, 4); } }
+      if (canHunt() && onLandNow() && c.cool <= 0 && (!P || !(P.cool > 0)) && d < (keys.c ? 7 : keys.shift ? 24 : 18)) { if (P) P.hunt = 15; c.state = "chase"; c.t = 15; } }
+    if (P && P.hunt > 0) P.hunt = Math.max(0, P.hunt - dt / (P.nn || 1));
+    if (c.inB != null && c.state !== "chase") huntMove(c, 4, dt, "out");
+    c.y = huntY(c); pose(c, sp, c.state === "chase" && d < 2.5, dt); place(c, 0, c.state === "chase" ? -0.05 : 0); },
+
+  /* DUNE SNAPPER: buried in the sand with only its spines and eyes showing; bursts up when you step close */
+  snapper(c, dt, d, away, toMe) { const s = S(); let sp = 0, sink = 0;
+    if (hurtState(c, dt) || fleeState(c, dt, away, 7)) { c.y = huntY(c); pose(c, 4, false, dt); place(c); return; }
+    if (c.state === "idle" || c.state === "buried") { c.state = "buried"; sink = 0.42; if (canHunt() && onLandNow() && c.cool <= 0 && d < (keys.c ? 3.2 : 5.5) + s) { c.state = "burst"; c.t = 0.45; c.face = toMe; } }
+    else if (c.state === "burst") { sink = 0.42 * c.t / 0.45; c.face = angLerp(c.face, toMe, dt * 8); sp = 9; huntMove(c, d > 1.2 ? sp : 0, dt, "chase"); if (bite(c, dt, 2.0, 1.1, 1.2) || c.t <= 0) { c.state = "chase"; c.t = 4; } }
+    else if (c.state === "chase") { c.face = angLerp(c.face, toMe, dt * 4); sp = d > 1.8 ? 6 : 0; huntMove(c, sp, dt, "chase"); if ((player.inside ?? -1) === (c.inB ?? -1)) bite(c, dt, 1.9, 1.3);
+      if (c.t <= 0 || d > 16 || !canHunt()) { c.state = "dig"; c.t = 1.6; } }
+    else if (c.state === "dig") { sink = 0.42 * (1 - c.t / 1.6); if (c.inB != null) huntMove(c, 4, dt, "out"); if (c.t <= 0) { c.state = c.inB != null ? "dig" : "buried"; c.cool = 6; } }
+    else c.state = "buried";
+    c.y = huntY(c); pose(c, sp, c.state === "burst", dt); c.g.position.set(c.x, c.y - sink, c.z); c.g.rotation.set(0, -c.face, 0, "YXZ"); },
+
+  /* CAVE WEAVER: hangs over a cave mouth on a thread; walk under it and its sticky thread holds you while it drops down on you */
+  weaver(c, dt, d, away, toMe) { const h = c.home, s = S(), gy = H(c.x, c.z); let sp = 0;
+    if (!c.thread) { const tg = new THREE.CylinderGeometry(0.02, 0.02, 1, 4); tg.translate(0, 0.5, 0); c.thread = new THREE.Mesh(tg, new THREE.MeshBasicMaterial({ color: 0x9ff7e8, transparent: true, opacity: 0.55 })); c.g.add(c.thread); }
+    if (hurtState(c, dt) || fleeState(c, dt, away, 6)) { c.hang = Math.max(0, (c.hang ?? 3.5) - dt * 3); }
+    else if (c.state === "idle" || c.state === "hang") { c.state = "hang"; c.hang = Math.min(3.5, (c.hang ?? 3.5) + dt * 1.5); if (Math.hypot(c.x - c.hx, c.z - c.hz) > 0.5) { c.face = Math.atan2(c.hz - c.z, c.hx - c.x); moveAvoid(c, 2.5, dt, 0); sp = 2.5; }
+      if (canHunt() && c.cool <= 0 && d < 3.4 + s && Math.abs(player.y - gy) < 3) { c.state = "drop"; c.t = 0.7; slowMe(1.6, 0.08, STUCK); } }
+    else if (c.state === "drop") { c.hang = Math.max(0, c.hang - dt * 6); c.face = angLerp(c.face, toMe, dt * 8); if (c.t <= 0) { c.state = "chase"; c.t = 6; } }
+    else if (c.state === "chase") { c.hang = 0; c.face = angLerp(c.face, toMe, dt * 5); const far = Math.hypot(c.x - c.hx, c.z - c.hz) > 20; sp = d > 2 && !far ? 6 : 0; moveAvoid(c, sp, dt, 0); bite(c, dt, 2.0, 1.2);
+      if (c.t <= 0 || d > 22 || far || !canHunt()) { c.state = "hang"; c.cool = 18; } }
+    else c.state = "hang";
+    if (h && Math.hypot(c.x - h.x, c.z - h.z) < h.r + 1.2) { const a = Math.atan2(c.z - h.z, c.x - h.x); c.x = h.x + Math.cos(a) * (h.r + 1.2); c.z = h.z + Math.sin(a) * (h.r + 1.2); }   /* never into the cave itself */
+    c.y = gy + (c.hang ?? 3.5); c.thread.visible = c.hang > 0.2; c.thread.scale.y = 8; c.thread.position.y = 0.6;
+    pose(c, sp, c.state === "drop" || c.state === "chase" && d < 2.5, dt); c.g.position.set(c.x, c.y, c.z); c.g.rotation.set(0, -c.face, 0, "YXZ"); },
+
+  /* FROST SHRIKE: flies low and fast over the snow, slashes as it swoops past, then circles back for another pass */
+  shrike(c, dt, d, away, toMe) { const s = S(), small = player.stage <= 2;
+    if (c.state === "idle" || c.state === "hurt") c.state = c.state === "hurt" ? "climb" : "circle";
+    if (c.state === "circle") { c.ang = (c.ang || 0) + dt * 0.45; const hunt = small && canHunt() && onLandNow() && d < 50 && !hidden() && player.inside == null;
+      if (hunt) { c.hx = lerp(c.hx, player.x, dt * 0.2); c.hz = lerp(c.hz, player.z, dt * 0.2); }
+      const tx = c.hx + Math.cos(c.ang) * 16, tz = c.hz + Math.sin(c.ang) * 16; c.face = Math.atan2(tz - c.z, tx - c.x); c.x = lerp(c.x, tx, dt * 1.2); c.z = lerp(c.z, tz, dt * 1.2); c.y = lerp(c.y, H(c.x, c.z) + 13, dt * 0.8); c.flapK = 0.6;
+      if (hunt && c.cool <= 0 && d < 30) { c.state = "swoop"; c.t = 3; c.passes = (c.passes || 0) + 1; } }
+    else if (c.state === "swoop") { const ty = player.y + 0.5 * s, ddx = player.x - c.x, ddy = ty - c.y, ddz = player.z - c.z, dd = Math.hypot(ddx, ddy, ddz) || 1; c.face = Math.atan2(ddz, ddx); const v = 28;
+      c.x += ddx / dd * v * dt; c.y += ddy / dd * v * dt; c.z += ddz / dd * v * dt; c.flapK = 0.15;
+      if (hidden() || player.inside != null) { c.state = "climb"; c.t = 3; c.cool = 12; }
+      else if (dd < 1.5 + s) { hurt(c.K.dmg * (player.stage === 0 ? 1.3 : 1), c); c.atkT = 0.4; c.state = "pass"; c.t = 1.2; }   /* slashes and keeps going */
+      else if (c.t <= 0) { c.state = "climb"; c.t = 3; c.cool = 6; } }
+    else if (c.state === "pass") { c.x += Math.cos(c.face) * 20 * dt; c.z += Math.sin(c.face) * 20 * dt; c.y += dt * 6; c.flapK = 1; if (c.t <= 0) { c.state = "circle"; c.hx = player.x; c.hz = player.z; c.cool = c.passes >= 3 ? 35 : 5; if (c.passes >= 3) c.passes = 0; } }
+    else if (c.state === "climb" || c.state === "flee") { c.y += dt * 7; c.face = angLerp(c.face, away, dt * 2); c.x += Math.cos(c.face) * 10 * dt; c.z += Math.sin(c.face) * 10 * dt; c.flapK = 1;
+      if (c.y > H(c.x, c.z) + 13 || c.t <= 0) { c.state = "circle"; c.hx = c.x; c.hz = c.z; if (c.hp < c.K.hp) c.hp = Math.min(c.K.hp, c.hp + 10); } }
+    else c.state = "circle";
+    c.y = Math.max(c.y, H(c.x, c.z) + 0.6); pose(c, 0, c.state === "swoop", dt); c.g.position.set(c.x, c.y, c.z); c.g.rotation.set(c.state === "circle" ? 0.3 : 0, -c.face, c.state === "swoop" ? -0.5 : 0, "YXZ"); },
+
+  /* REEF LURKER: flat on the reef floor with only its eyes showing; bursts up and bites when you swim close */
+  lurker(c, dt, d, away, toMe) { const s = S(), fl = H(c.x, c.z); let rise = 0, sp = 0, d3 = Math.hypot(c.x - player.x, c.z - player.z, fl - player.y);
+    if (c.state === "hurt") { if (c.t <= 0) c.state = c.hp < c.K.hp * 0.3 ? "home" : "burst", c.t = 0.6; }
+    else if (c.state === "idle" || c.state === "buried") { c.state = "buried"; if (canHunt() && inSea() && c.cool <= 0 && d3 < (keys.c ? 4 : 7) + s) { c.state = "burst"; c.t = 0.9; } }
+    else if (c.state === "burst") { c.face = angLerp(c.face, toMe, dt * 8); const ty = player.y; c.ry = lerp(c.ry || 0, Math.max(0, ty - fl), dt * 6); sp = d > 1 ? 10 : 0; seaMove(c, sp, dt, 1.5);
+      if (bite(c, dt, 2.2, 1.0, 1.2) || c.t <= 0) { c.state = "home"; c.t = 4; c.cool = 10; } }
+    else if (c.state === "home" || c.state === "flee") { const dh = Math.hypot(c.hx - c.x, c.hz - c.z); c.ry = lerp(c.ry || 0, 0, dt * 2); if (dh > 0.6) { c.face = angLerp(c.face, Math.atan2(c.hz - c.z, c.hx - c.x), dt * 4); sp = 3; seaMove(c, sp, dt, 1.5); } else if (c.t <= 0 || c.ry < 0.1) { c.state = "buried"; c.ry = 0; } }
+    else c.state = "buried";
+    if (c.state === "buried") c.ry = 0; rise = c.ry || 0;
+    c.y = fl - (c.state === "buried" ? 0.15 : 0) + rise; pose(c, sp, c.state === "burst", dt); c.g.position.set(c.x, c.y, c.z); c.g.rotation.set(0, -c.face, c.state === "burst" ? 0.3 : 0, "YXZ"); },
+
+  /* TIDE SERPENT: out in open water it circles you a few times, then darts in to bite. Swim to a reef or the shallows to lose it. */
+  serpent(c, dt, d, away, toMe) { const s = S(), safe = !inSea() || H(player.x, player.z) > -6 || nearReef(player.x, player.z, 7); let sp = 0;
+    if (c.state === "hurt") { if (c.t <= 0) { c.state = c.hp < c.K.hp * 0.3 ? "flee" : "circle"; c.t = c.state === "flee" ? 6 : 4; } sp = 4; c.face = angLerp(c.face, away, dt * 4); seaMove(c, sp, dt, 4); }
+    else if (fleeState(c, dt, away, 12)) sp = 12;
+    else if (c.state === "idle" || c.state === "swim") { c.state = "swim"; if (c.t <= 0) { c.t = 3 + Math.random() * 4; c.face += (Math.random() - 0.5) * 1.6; c.depth = 0.3 + Math.random() * 0.4; } sp = 3; seaMove(c, sp, dt, 8);
+      if (canHunt() && !safe && c.cool <= 0 && d < 45) { c.state = "circle"; c.t = 6 + Math.random() * 3; c.bites = 0; } }
+    else if (c.state === "circle") { c.ang = (c.ang ?? Math.atan2(c.z - player.z, c.x - player.x)) + dt * 0.7; const tx = player.x + Math.cos(c.ang) * 10, tz = player.z + Math.sin(c.ang) * 10; c.face = angLerp(c.face, Math.atan2(tz - c.z, tx - c.x), dt * 3); sp = 7; seaMove(c, sp, dt, 4);
+      c.depth = lerp(c.depth, clamp((player.y - H(c.x, c.z)) / Math.max(1, WATER - 0.8 - H(c.x, c.z)), 0.1, 0.9), dt);
+      if (safe || !canHunt()) { c.state = "swim"; c.cool = 20; } else if (c.t <= 0) { c.state = "dart"; c.t = 1.6; } }
+    else if (c.state === "dart") { c.face = angLerp(c.face, toMe, dt * 8); sp = 18; seaMove(c, sp, dt, 3); c.depth = lerp(c.depth, clamp((player.y - H(c.x, c.z)) / Math.max(1, WATER - 0.8 - H(c.x, c.z)), 0.05, 0.95), dt * 4);
+      if (bite(c, dt, 2.4, 1.0) || c.t <= 0) { c.bites = (c.bites || 0) + 1; c.state = c.bites >= 3 ? "swim" : "circle"; c.t = 5 + Math.random() * 3; if (c.bites >= 3) c.cool = 45; } }
+    else c.state = "swim";
+    c.y = seaY(c); pose(c, sp, c.state === "dart", dt); place(c); },
+
+  /* GLOOM JELLY: only out in deep water at night; drifts slowly toward you, and its tentacles sting and slow you */
+  jelly(c, dt, d, away, toMe) { const out = night.k > 0.45, s = S();
+    c.g.visible = out || c.state === "hurt"; if (!out) { c.state = "idle"; return; }   /* by day it sinks out of sight */
+    if (c.state === "hurt" && c.t <= 0) c.state = "drift";
+    let sp = 0.5; if (canHunt() && inSea() && d < 26) { c.face = angLerp(c.face, toMe, dt * 0.8); sp = 1.3; c.depth = lerp(c.depth, clamp((player.y + 2 - H(c.x, c.z)) / Math.max(1, WATER - 0.8 - H(c.x, c.z)), 0.05, 0.95), dt * 0.4); }
+    else if (c.t <= 0) { c.t = 4 + Math.random() * 5; c.face += (Math.random() - 0.5) * 2; }
+    seaMove(c, sp, dt, 10); c.y = seaY(c) + Math.sin(T * 0.9 + c.hop * 6) * 0.3;
+    const near = Math.hypot(c.x - player.x, c.z - player.z) < 3.4 + s && player.y < c.y + 1 && player.y > c.y - 6.5;   /* the tentacles hang below the bell */
+    if (near && canHunt() && inSea() && (c.bt = (c.bt || 0) - dt) <= 0) { c.bt = 2.5; c.atkT = 1.2; hurt(c.K.dmg, c); slowMe(4, 0.45, STUNG); }
+    pose(c, sp, near, dt); c.g.position.set(c.x, c.y, c.z); c.g.rotation.set(0, -c.face, 0, "YXZ"); } };
+
+/* ---------------- the hunters' entries ---------------- */
+const KIND_INFO = {
+  stalker: { make: makeStalker, hp: 280, dmg: 55, name: "Thornback Stalker", n: 5 },
+  pack: { make: makePackrunner, hp: 120, dmg: 25, name: "Packrunner", n: 0 },   /* spawned as packs below */
+  snapper: { make: makeSnapper, hp: 260, dmg: 60, name: "Dune Snapper", n: 6, jawK: 1.0 },
+  weaver: { make: makeWeaver, hp: 320, dmg: 60, name: "Cave Weaver", n: 5 },
+  shrike: { make: makeShrike, hp: 140, dmg: 40, name: "Frost Shrike", n: 4 },
+  lurker: { make: makeLurker, hp: 240, dmg: 55, name: "Reef Lurker", n: 6, jawK: 1.6 },
+  serpent: { make: makeSerpent, hp: 380, dmg: 75, name: "Tide Serpent", n: 4, jawK: 1.5 },
+  jelly: { make: makeJelly, hp: 200, dmg: 35, name: "Gloom Jelly", n: 6 } };
+for (const k in KIND_INFO) { const q = KIND_INFO[k]; KINDS[k] = { make: q.make, predator: true, hunter: true, hp: q.hp, name: q.name, dmg: q.dmg,
+  spawn: far => { const c = makeHunter(k, far); c.jawK = q.jawK || 1; return c; },
+  ai: (c, dt, d, away, toMe) => { frameTick(dt); if (relocate(c, d)) return; if (c.lost) { c.g.visible = false; return; } AI[k](c, dt, d, away, toMe); } }; }
+self.WB_HUNTERS = { spawnAll() { PACKS.length = 0; const caves = SHELTERS.filter(s => s.cave);
+    for (const k in KIND_INFO) for (let i = 0; i < KIND_INFO[k].n; i++) { if (k === "weaver" && caves[i]) { const s = caves[i], a = s.door + 0.3, r = s.r + 2.6; const c = makeHunter(k, false, { x: s.x + Math.cos(a) * r, z: s.z + Math.sin(a) * r, home: s }); c.jawK = 1; continue; } KINDS[k].spawn(false); }
+    for (let p = 0; p < 3; p++) { const P = { face: Math.random() * 7, t: 0, hunt: 0, cool: 0 }, at0 = findSpot("pack", null) || { x: player.x + 300, z: player.z, lost: true }; P.x = at0.x; P.z = at0.z; PACKS.push(P);
+      const m = 3 + (Math.random() < 0.5 ? 1 : 0);   /* packs of 3 or 4 */
+      for (let i = 0; i < m; i++) { let at = null; for (let j = 0; j < 20 && !at; j++) { const x = P.x + (Math.random() - 0.5) * 10, z = P.z + (Math.random() - 0.5) * 10; if (LAND_OK.pack(x, z)) at = { x, z }; } makeHunter("pack", false, at || at0, P); } } },
+  KINDS: Object.keys(KIND_INFO), findSpot };
+})();
 
 })();
 </script>
