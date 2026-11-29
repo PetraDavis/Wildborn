@@ -45712,10 +45712,15 @@ const mkGodSeen = (st, mine) => st >= 5 && !mine && !mkKnowsEternal() ? 4 : st;
 const mkRound = v => v < 1000 ? Math.round(v / 10) * 10 : v < 10000 ? Math.round(v / 50) * 50 : Math.round(v / 500) * 500;
 function mkSpeciesValue(k) { const c = CREATURES[k]; if (!c || FREE.includes(k)) return 0; const eg = EGGS.filter(e => e.kinds.includes(k)).map(e => e.price); return eg.length ? Math.min(...eg) : c.bright ? 2500 : c.mission ? 2000 : 600; }
 const mkTier = id => { const M = window.__MG && window.__MG.MAGIC; return (M && M[id] && M[id].tier) || ""; };
-function mkMagicValue(list) { const v = (list || []).map(id => MK_MAGIC_TIER[mkTier(id)] || 0).filter(Boolean).sort((a, b) => b - a); if (!v.length) return 0; if (v.length === 1) return v[0];
-  const strong = v.filter(x => x >= MK_MAGIC_TIER.strong).length; return strong >= 2 ? 150000 : strong === 1 ? 40000 + v[1] : (v[0] + v[1]) * 1.5; }
+/* LUCKY MAGIC bonus (Petra 2026-11-28 "bonus"): a magic is worth more when it's rarer than usual for that species, because the species'
+   affinity makes other types likelier. Bonus = how much less likely that type is than on a creature with no affinity (x1 to x2). */
+const mkMagicName = id => { const M = window.__MG && window.__MG.MAGIC; return (M && M[id] && M[id].name) || id; };
+function mkLuck(id, k) { try { const G = window.__MG; if (!G || !G.TYPES || !G.affinity || !CREATURES[k] || CREATURES[k].bright) return 1; const m = G.MAGIC && G.MAGIC[id], t = m && m.type, aff = G.affinity(k); if (!t || !aff) return 1;
+  let base = 0, sp = 0; for (const x in G.TYPES) { const w = x === "rune" ? 0.5 : 1; base += w; sp += w * (aff[x] || 1); } return Math.max(1, Math.min(2, Math.round(sp / (base * (aff[t] || 1)) * 20) / 20)); } catch (e) { return 1; } }
+function mkMagicValue(list, k) { const v = (list || []).map(id => ({ v: (MK_MAGIC_TIER[mkTier(id)] || 0) * mkLuck(id, k), s: mkTier(id) === "strong", l: mkLuck(id, k) })).filter(x => x.v).sort((a, b) => b.v - a.v); if (!v.length) return 0; if (v.length === 1) return v[0].v;
+  const st = v.filter(x => x.s); return st.length >= 2 ? 75000 * (st[0].l + st[1].l) : st.length === 1 ? 40000 * st[0].l + v.find(x => !x.s).v : (v[0].v + v[1].v) * 1.5; }
 function mkSuggest(item, mine) { if (!item) return 0; if (item.t === "s") return mkRound(mkSpeciesValue(item.k));
-  const d = item.d, s = Math.max(0, Math.min(3, d.s | 0)), base = MK_STAGE_BASE[s] + 0.25 * mkSpeciesValue(d.k); return mkRound(base + mkMagicValue(d.mg) * MK_MAGIC_STAGE[s] + MK_GOD[mkGodSeen(d.gd | 0, mine || item.slot != null)]); }
+  const d = item.d, s = Math.max(0, Math.min(3, d.s | 0)), base = MK_STAGE_BASE[s] + 0.25 * mkSpeciesValue(d.k); return mkRound(base + mkMagicValue(d.mg, d.k) * MK_MAGIC_STAGE[s] + MK_GOD[mkGodSeen(d.gd | 0, mine || item.slot != null)]); }
 /* ---------- SCAM CHECK for player-to-player TRADES only (Petra 2026-11-28; Market stalls have no check: sellers set any price). When the two sides aren't about the same value, the player giving MORE is told the
    difference in coins and asked if that's okay. "About the same" = within a quarter of the bigger side, and never warns over less than 300 coins. */
 const MK_GAP_SHARE = 0.25, MK_GAP_MIN = 300;
@@ -45853,7 +45858,7 @@ function mkBookRender(box) { const M = (window.__MG && window.__MG.MAGIC) || {},
   box.append(mkEl("h3", "", "Magic"));
   const TN = { weak: "Weak", plain: "Plain", special: "Special", strong: "Strongest" };
   box.append(table(["Kind", "Value", "Magics"], Object.keys(MK_MAGIC_TIER).map(t => { const names = mkEl("td"); Object.keys(M).filter(id => M[id].tier === t).forEach((id, i) => { if (i) names.append(", "); const sp = mkEl("span", "", M[id].name); sp.style.color = M[id].col || ""; names.append(sp); }); return [TN[t], MK_MAGIC_TIER[t] + " coins", names]; })));
-  box.append(mkEl("div", "mkSub", "Two magics: both values added, then x1.5. One of them Strongest: 40000 + the other one. Both Strongest: 150000."));
+  box.append(mkEl("div", "mkSub", "Two magics: both values added, then x1.5. One of them Strongest: 40000 + the other one. Both Strongest: 150000. Lucky magic: a magic that is rare for its species (because the species leans toward another type) is worth more, up to double."));
   box.append(mkEl("h3", "", "Godhood"));
   const steps = [1, 2, 3, 4].concat(mkKnowsEternal() ? [5] : []); box.append(table(["Step", "Adds"], steps.map(i => [MK_GOD_NAME[i], "+" + MK_GOD[i] + " coins"])));
   box.append(mkEl("h3", "", "Species"));
@@ -45883,9 +45888,9 @@ function mkCalcRender() { const box = $("mkCalcBody"); if (!box) return; box.inn
   grid.append(sel(ks.map(k => [k, CREATURES[k].name]), C.k, v => { C.k = v; }), sel(["Baby", "Young", "Adult", "Elder"].map((n, i) => [String(i), n]), String(C.s), v => { C.s = +v; }),
     sel(mg, C.m1, v => { C.m1 = v; }), sel([["", "No second magic"]].concat(mg.slice(1)), C.m2, v => { C.m2 = v; }),
     sel([0, 1, 2, 3, 4].concat(mkKnowsEternal() ? [5] : []).map(i => [String(i), i ? MK_GOD_NAME[i] : "No godhood"]), String(C.g), v => { C.g = +v; }));
-  const out = () => { const mgl = [C.m1, C.m2].filter((x, i, a) => x && a.indexOf(x) === i), sv = mkSpeciesValue(C.k), age = MK_STAGE_BASE[C.s], magic = Math.round(mkMagicValue(mgl) * MK_MAGIC_STAGE[C.s]), god = MK_GOD[C.g] || 0;
+  const out = () => { const mgl = [C.m1, C.m2].filter((x, i, a) => x && a.indexOf(x) === i), sv = mkSpeciesValue(C.k), age = MK_STAGE_BASE[C.s], magic = Math.round(mkMagicValue(mgl, C.k) * MK_MAGIC_STAGE[C.s]), god = MK_GOD[C.g] || 0;
     const tot = mkSuggest({ t: "c", d: { k: C.k, s: C.s, mg: mgl, gd: C.g }, slot: 0 }); res.innerHTML = "";
-    res.append(mkEl("div", "", "Age: " + age + " + species: " + Math.round(0.25 * sv) + " (a quarter of " + sv + ") + magic: " + magic + (mgl.length ? " (" + Math.round(MK_MAGIC_STAGE[C.s] * 100) + "% for its age)" : "") + " + godhood: " + god), mkEl("b", "", "= about " + tot + " coins")); };
+    res.append(mkEl("div", "", "Age: " + age + " + species: " + Math.round(0.25 * sv) + " (a quarter of " + sv + ") + magic: " + magic + (mgl.length ? " (" + Math.round(MK_MAGIC_STAGE[C.s] * 100) + "% for its age)" : "") + (mgl.some(id => mkLuck(id, C.k) > 1) ? " (lucky magic for a " + CREATURES[C.k].name + ": " + mgl.filter(id => mkLuck(id, C.k) > 1).map(id => mkMagicName(id) + " x" + mkLuck(id, C.k)).join(", ") + ")" : "") + " + godhood: " + god), mkEl("b", "", "= about " + tot + " coins")); };
   box.append(grid, res); out(); }
 /* ---------- TUTORIAL (Petra 2026-11-28): a few short pages, shown the first time you open the Market; "How it works" shows it again ---------- */
 const MK_TUT_KEY = "wildborn-market-tutorial";
@@ -46025,14 +46030,15 @@ function mkAucRender(box) { const all = mkAucAll(), me = mkMe(), V = MK.aucView 
   box.append(sel, num("Starting bid in coins (leave empty to start at 1)", "st"), num("Buy-now price (optional: someone can pay this to win at once)", "bn"), mkEl("div", "mkSub", "The value book says about " + mkSuggest((opts.find(o => o.v === F.v) || {}).it) + " coins for that. Starts with 1 minute; the first bid adds 2. You must stay in the Market room until it ends."), go); }
 /* ---------- the window ---------- */
 function mkSay(t) { MK.msg = t; mkRender(true); }
-function mkOpen(on = true) { const el = $("mkWin"); el.hidden = !on; MK.ask = null; if (on) { let seen = "1"; try { seen = localStorage.getItem(MK_TUT_KEY); } catch (e) {} if (!seen && MK.tut == null) MK.tut = 0; try { document.exitPointerLock(); } catch (e) {} for (const q in keys) keys[q] = false; MK.msg = ""; mkRender(true); } }
+function mkOpen(on = true) { const el = $("mkWin"); el.hidden = !on; MK.ask = null; if (!on) MK.fy = false; if (on) { let seen = "1"; try { seen = localStorage.getItem(MK_TUT_KEY); } catch (e) {} if (!seen && MK.tut == null) MK.tut = 0; try { document.exitPointerLock(); } catch (e) {} for (const q in keys) keys[q] = false; MK.msg = ""; mkRender(true); } }
 const mkEl = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 function mkRender(force) { const el = $("mkWin"); if (!el || el.hidden) return; const all = mkAll();
-  const sig = JSON.stringify([MK.tab === "auc" ? JSON.stringify([mkAucAll(), MK.auc && [MK.auc.top, Math.ceil((MK.auc.end - Date.now()) / 1000)], MK.bids, MK.aucView]) : "", MK.want.length, MK.fills.length, MK.tab === "want" ? JSON.stringify(mkWantAll()) : "", MK.tut, MK.budgetOpen, JSON.stringify(mkBudget()), MK.ask && MK.ask.text, MK.tab, MK.only, mkInMarket(), all.map(L => [L.peer, L.id, L.p, L.w]), MK.list.map(L => [L.id, mkListingOk(L)]), MK.reqs.map(r => r.id), coins, owned.length, MK.inbox.length, famEmptySlotM(), MK.msg]); if (!force && sig === MK.sig) return; MK.sig = sig;
+  const sig = JSON.stringify([MK.fy ? [!!fyVisit(), MK.fyLine, MK.fyTip] : 0, MK.tab === "auc" ? JSON.stringify([mkAucAll(), MK.auc && [MK.auc.top, Math.ceil((MK.auc.end - Date.now()) / 1000)], MK.bids, MK.aucView]) : "", MK.want.length, MK.fills.length, MK.tab === "want" ? JSON.stringify(mkWantAll()) : "", MK.tut, MK.budgetOpen, JSON.stringify(mkBudget()), MK.ask && MK.ask.text, MK.tab, MK.only, mkInMarket(), all.map(L => [L.peer, L.id, L.p, L.w]), MK.list.map(L => [L.id, mkListingOk(L)]), MK.reqs.map(r => r.id), coins, owned.length, MK.inbox.length, famEmptySlotM(), MK.msg]); if (!force && sig === MK.sig) return; MK.sig = sig;
   $("mkCoins").textContent = coins + " coins"; document.querySelectorAll("#mkWin .mkTab").forEach(b => b.classList.toggle("on", b.dataset.tab === MK.tab));
   const bud = mkBudget(); $("mkBudBtn").hidden = !mkInMarket(); $("mkBudBtn").textContent = !bud ? "Budget" : "Budget: " + Math.max(0, bud.limit - bud.spent) + " left";
   const box = $("mkBody"); if (box.contains(document.activeElement) && !force) return; box.innerHTML = "";
   if (MK.tut != null) { mkTutRender(box); return; }
+  if (MK.fy) { fyRender(box); return; }
   if (MK.budgetOpen || (!bud && mkInMarket())) { mkBudgetRender(box); return; }
   if (MK.tab === "book") { mkBookRender(box); return; }
   if (MK.tab === "auc" && mkInMarket()) { mkAucRender(box); if (MK.msg) box.append(mkEl("div", "mkSub mkMsg", MK.msg)); return; }
@@ -46079,7 +46085,7 @@ function mkRender(force) { const el = $("mkWin"); if (!el || el.hidden) return; 
   const d = document.createElement("div"); d.id = "mkWin"; d.hidden = true;
   d.innerHTML = '<div class="mkWrap"><div class="card plate mkMain"><h2>Market</h2><div class="mkTop"><button class="mkTab" data-tab="buy">Buy</button><button class="mkTab" data-tab="sell">Sell</button><button class="mkTab" data-tab="want">Wanted</button><button class="mkTab" data-tab="auc">Auctions</button><button class="mkTab" data-tab="book">Value book</button><button class="ghost" id="mkCalcBtn">Calculator</button><button class="ghost" id="mkBudBtn">Budget</button><button class="ghost" id="mkHelpBtn">How it works</button><span id="mkCoins"></span></div><div id="mkBody"></div><div class="mkSub" style="margin-top:14px">Things for sale show on the seller&#39;s stall while they are in the Market room. Creatures keep their size, colours, sex and magic.</div><div style="margin-top:12px"><button class="ghost" id="mkClose">Close</button></div></div><div class="card plate mkCalcCard" id="mkCalcCard" hidden><h2>Calculator</h2><div class="mkSub">Pick a creature and its traits to see what it\'s worth.</div><div id="mkCalcBody"></div><div style="margin-top:12px"><button class="ghost" id="mkCalcClose">Close calculator</button></div></div></div>';
   document.body.append(d);
-  d.querySelectorAll(".mkTab").forEach(b => b.onclick = () => { MK.tab = b.dataset.tab; MK.only = null; MK.msg = ""; MK.ask = null; mkRender(true); }); $("mkClose").onclick = () => mkOpen(false); const calcShow = on => { MK.calcOn = on; $("mkCalcCard").hidden = !on; $("mkCalcBtn").classList.toggle("on", on); if (on) mkCalcRender(); };
+  d.querySelectorAll(".mkTab").forEach(b => b.onclick = () => { MK.tab = b.dataset.tab; MK.only = null; MK.fy = false; MK.msg = ""; MK.ask = null; mkRender(true); }); $("mkClose").onclick = () => mkOpen(false); const calcShow = on => { MK.calcOn = on; $("mkCalcCard").hidden = !on; $("mkCalcBtn").classList.toggle("on", on); if (on) mkCalcRender(); };
   $("mkCalcBtn").onclick = () => calcShow(!MK.calcOn); $("mkCalcClose").onclick = () => calcShow(false); $("mkHelpBtn").onclick = () => { MK.tut = 0; mkRender(true); };
   $("mkBudBtn").onclick = () => { MK.budgetOpen = !MK.budgetOpen; mkRender(true); };
   d.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Escape") mkOpen(false); });
@@ -46092,24 +46098,24 @@ if (TEST) window.__mk = { MK, mkAucStart, mkAucAll, mkAucBid, mkAucCancel,  mkWa
    Join the "Market" room (top of the room list). Everyone in it arrives at a big open trading hall in Moonlit Meadow. Each seller gets a stall
    with their name, and the creatures they sell stand on the counter (species show as eggs). Walk up to a stall and press E to see it.
    Buying and selling happens in the Market room only. */
-const MK_HALL = { x: 43, z: 388, r: 30, nStall: 8, stallR: 19, found: false };
+const MK_HALL = { x: 43, z: 388, r: 42, nStall: 16, stallR: 29, found: false };   /* Petra 2026-11-28: bigger board, more stalls */
 /* where the hall stands: the flattest open spot in Moonlit Meadow near the start, away from villages, shrines, burrows, rivers and trees.
    Every player's world is the same, so every player finds the same spot. */
 function mkHallSpot() { if (MK_HALL.found) return; MK_HALL.found = true; const sx = 20, sz = RZ(20) + 22; let best = null, bs = 1e9;
-  const away = (x, z) => !VPADS.some(v => Math.hypot(v.x - x, v.z - z) < (v.Rc || 54) + 45) && !SPADS.some(v => Math.hypot(v.x - x, v.z - z) < (v.r || 30) + 45) && !SHELTERS.some(q => Math.hypot(q.x - x, q.z - z) < 50) && !burrows.some(b => Math.hypot(b.cx - x, b.cz - z) < 50) && riverDist(x, z) > 45 && [0, 1, 2, 3, 4, 5, 6, 7, 8].every(i => { const px = x + (i ? Math.cos(i * 0.785) * 40 : 0), pz = z + (i ? Math.sin(i * 0.785) * 40 : 0); return Math.max(DK(px, pz), RK(px, pz), JK(px, pz), FK(px, pz), CK(px, pz), TK(px, pz), GK(px, pz), XK(px, pz), VK(px, pz)) < 0.05; });   /* all of it in Moonlit Meadow */
+  const away = (x, z) => !VPADS.some(v => Math.hypot(v.x - x, v.z - z) < (v.Rc || 54) + 45) && !SPADS.some(v => Math.hypot(v.x - x, v.z - z) < (v.r || 30) + 45) && !SHELTERS.some(q => Math.hypot(q.x - x, q.z - z) < 50) && !burrows.some(b => Math.hypot(b.cx - x, b.cz - z) < 50) && riverDist(x, z) > 45 && [0, 1, 2, 3, 4, 5, 6, 7, 8].every(i => { const px = x + (i ? Math.cos(i * 0.785) * 50 : 0), pz = z + (i ? Math.sin(i * 0.785) * 50 : 0); return Math.max(DK(px, pz), RK(px, pz), JK(px, pz), FK(px, pz), CK(px, pz), TK(px, pz), GK(px, pz), XK(px, pz), VK(px, pz)) < 0.05; });   /* all of it in Moonlit Meadow */
   for (let d = 60; d <= 900; d += 30) for (let a = 0; a < 6.283; a += 0.25) { const x = sx + Math.cos(a) * d, z = sz + Math.sin(a) * d; if (!away(x, z)) continue; let lo = 1e9, hi = -1e9;
-    for (let i = 0; i < 24; i++) for (const rr of [0, 15, 30]) { const h = H(x + Math.cos(i / 24 * 6.283) * rr, z + Math.sin(i / 24 * 6.283) * rr); lo = Math.min(lo, h); hi = Math.max(hi, h); }
-    if (lo < 1) continue; const nb = blockers.filter(b => Math.hypot(b.x - x, b.z - z) < 34).length, sc = (hi - lo) * 3 + nb + d / 200; if (sc < bs) { bs = sc; best = { x, z }; } }
+    for (let i = 0; i < 24; i++) for (const rr of [0, 21, 42]) { const h = H(x + Math.cos(i / 24 * 6.283) * rr, z + Math.sin(i / 24 * 6.283) * rr); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    if (lo < 1) continue; const nb = blockers.filter(b => Math.hypot(b.x - x, b.z - z) < 46).length, sc = (hi - lo) * 3 + nb + d / 200; if (sc < bs) { bs = sc; best = { x, z }; } }
   if (best) { MK_HALL.x = Math.round(best.x); MK_HALL.z = Math.round(best.z); } }
 const MKH = { g: null, stalls: [], blk: [], on: false, placedFor: "", near: -1 };
 const mkInMarket = () => MP.code === "market";
 function mkHallBuild() { mkHallSpot(); const g = new THREE.Group(), C = MK_HALL, Hc = H(C.x, C.z);
   /* floor that follows the ground */
-  const fg = new THREE.CircleGeometry(C.r + 1, 64, 0, 6.2832), pos = fg.attributes.position; for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i); pos.setXYZ(i, x, H(C.x + x, C.z - y) - Hc + 0.07, -y); } fg.computeVertexNormals();
+  const fg = new THREE.RingGeometry(0.01, C.r + 1, 72, 28), pos = fg.attributes.position; for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i); pos.setXYZ(i, x, H(C.x + x, C.z - y) - Hc + 0.07, -y); } fg.computeVertexNormals();
   const floor = new THREE.Mesh(fg, std("#c9b48e")); floor.receiveShadow = true; g.add(floor);
   const ring = new THREE.Mesh(new THREE.RingGeometry(C.stallR - 3.2, C.stallR - 2.6, 64), std("#8a6a44")); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12; g.add(ring);
   /* pillars, roof and banners */
-  const pil = std("#e8dcc4"), wood = std("#7a5634"), roofM = std("#6b3d2e", { x: { side: THREE.DoubleSide } }), N = 14, roofY = 15;
+  const pil = std("#e8dcc4"), wood = std("#7a5634"), roofM = std("#6b3d2e", { x: { side: THREE.DoubleSide } }), N = 20, roofY = 21;
   for (let i = 0; i < N; i++) { const a = i / N * 6.2832, x = Math.cos(a) * C.r, z = Math.sin(a) * C.r, y = H(C.x + x, C.z + z) - Hc;
     const p = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.9, roofY - y + 0.5, 10), pil); p.position.set(x, y + (roofY - y) / 2, z); p.castShadow = true; g.add(p);
     const cap = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.7, 2.2), pil); cap.position.set(x, roofY, z); g.add(cap);
@@ -46120,14 +46126,14 @@ function mkHallBuild() { mkHallSpot(); const g = new THREE.Group(), C = MK_HALL,
   const lamp = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffe9a8 })); lamp.position.y = roofY + 9.4; g.add(lamp);
   const light = new THREE.PointLight(0xffd99a, 1.2, 70, 1.6); light.position.y = roofY - 2; g.add(light);
   /* the middle: the big BID BOARD for auctions (Petra), four faces on a stone base, with the hall's name above */
-  const mid = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 4, 1, 24), pil); mid.position.y = 0.5; g.add(mid); MKH.blk.push({ x: C.x, z: C.z, r: 4.2, top: Hc + 1 });
-  const post = new THREE.Mesh(new THREE.BoxGeometry(2.2, 8.4, 2.2), wood); post.position.y = 4.7; post.castShadow = true; g.add(post);
-  const bc = document.createElement("canvas"); bc.width = 640; bc.height = 400; const btex = new THREE.CanvasTexture(bc), bmat = new THREE.MeshBasicMaterial({ map: btex });
+  const mid = new THREE.Mesh(new THREE.CylinderGeometry(8, 8.6, 1, 32), pil); mid.position.y = 0.5; g.add(mid); MKH.blk.push({ x: C.x, z: C.z, r: 8.8, top: Hc + 1 });
+  const post = new THREE.Mesh(new THREE.BoxGeometry(11.6, 15, 11.6), wood); post.position.y = 8; post.castShadow = true; g.add(post);
+  const bc = document.createElement("canvas"); bc.width = 960; bc.height = 810; const btex = new THREE.CanvasTexture(bc), bmat = new THREE.MeshBasicMaterial({ map: btex, fog: false });
   for (let i = 0; i < 4; i++) { const f = new THREE.Group(); f.rotation.y = i * Math.PI / 2; g.add(f);
-    const fr = new THREE.Mesh(new THREE.BoxGeometry(6.9, 4.6, 0.3), wood); fr.position.set(0, 5, 1.2); f.add(fr);
-    const face = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 4), bmat); face.position.set(0, 5, 1.37); f.add(face); }
+    const fr = new THREE.Mesh(new THREE.BoxGeometry(12.6, 10.6, 0.4), wood); fr.position.set(0, 9, 5.9); f.add(fr);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(12, 10.1), bmat); face.position.set(0, 9, 6.11); f.add(face); }
   MKH.board = { c: bc, tex: btex, key: "" }; mkBoardDraw([]);
-  const sign = mpTag("Wildborn Market", null, false, null); sign.position.set(0, 10.6, 0); sign.scale.set(12, 6, 1); g.add(sign);
+  const sign = mpTag("Wildborn Market", null, false, null); sign.position.set(0, 17.4, 0); sign.scale.set(14, 7, 1); g.add(sign);
   /* stalls in a ring, facing the middle */
   const cloth = [["#d9655b", "#f4ead2"], ["#4fb3c9", "#f4ead2"], ["#8fd17a", "#f4ead2"], ["#c7a8ff", "#f4ead2"], ["#ffd76a", "#7a5634"], ["#ff7fa8", "#f4ead2"], ["#4a7ad9", "#ffd76a"], ["#e89a3a", "#f4ead2"]];
   for (let i = 0; i < C.nStall; i++) { const a = (i + 0.5) / C.nStall * 6.2832, x = Math.cos(a) * C.stallR, z = Math.sin(a) * C.stallR, y = H(C.x + x, C.z + z) - Hc, s = new THREE.Group();
@@ -46135,23 +46141,27 @@ function mkHallBuild() { mkHallSpot(); const g = new THREE.Group(), C = MK_HALL,
     const counter = new THREE.Mesh(new THREE.BoxGeometry(6, 1.1, 1.6), wood); counter.position.set(0, 0.55, 0); counter.castShadow = true; s.add(counter);
     const top = new THREE.Mesh(new THREE.BoxGeometry(6.3, 0.15, 1.9), std("#a07a50")); top.position.set(0, 1.15, 0); s.add(top);
     [-2.9, 2.9].forEach(px => [-0.7, -2.6].forEach(pz => { const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 4.2, 6), wood); post.position.set(px, 2.1, pz); s.add(post); }));
-    for (let k = 0; k < 6; k++) { const st = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.08, 3.2), std(cloth[i][k % 2])); st.position.set(-2.62 + k * 1.05, 4.15, -1.2); st.rotation.x = -0.32; st.castShadow = true; s.add(st); }
+    for (let k = 0; k < 6; k++) { const st = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.08, 3.2), std(cloth[i % cloth.length][k % 2])); st.position.set(-2.62 + k * 1.05, 4.15, -1.2); st.rotation.x = -0.32; st.castShadow = true; s.add(st); }
     const tag = mpTag("Free stall", null, false, null); tag.position.set(0, 5.6, -0.6); tag.scale.set(7, 3.5, 1); s.add(tag);
     MKH.stalls.push({ g: s, tag, tagKey: "Free stall", a, x: C.x + x, z: C.z + z, y: Hc + y, peer: null, shows: [], showKey: "" });
     MKH.blk.push({ x: C.x + x, z: C.z + z, r: 2.2, top: Hc + y + 1.2 }); }
   g.position.set(C.x, Hc, C.z); g.visible = false; scene.add(g); MKH.g = g; }
 /* the bid board's picture: the auctions ending soonest first */
-function mkBoardDraw(list) { const B = MKH.board; if (!B) return; const key = JSON.stringify(list.slice(0, 4).map(A => [A.id, A.top, A.left, A.topWho])); if (key === B.key) return; B.key = key;
-  const g = B.c.getContext("2d"), W = B.c.width, Ht = B.c.height; g.fillStyle = "#1c2a22"; g.fillRect(0, 0, W, Ht); g.strokeStyle = "#ffd76a"; g.lineWidth = 6; g.strokeRect(8, 8, W - 16, Ht - 16);
+function mkBoardDraw(list) { const B = MKH.board; if (!B) return; const key = JSON.stringify(list.slice(0, 6).map(A => [A.id, A.top, A.left, A.topWho])); if (key === B.key) return; B.key = key;
+  const g = B.c.getContext("2d"), W = 640, Ht = 540; g.setTransform(1.5, 0, 0, 1.5, 0, 0); g.fillStyle = "#1c2a22"; g.fillRect(0, 0, W, Ht); g.strokeStyle = "#ffd76a"; g.lineWidth = 6; g.strokeRect(8, 8, W - 16, Ht - 16);
   g.fillStyle = "#ffd76a"; g.textAlign = "center"; g.font = "800 44px 'Nunito Sans', sans-serif"; g.fillText("BID BOARD", W / 2, 60); g.font = "700 22px 'Nunito Sans', sans-serif"; g.fillStyle = "#e8efe2"; g.fillText("Walk up and press E to bid", W / 2, 92);
-  g.textAlign = "left"; if (!list.length) { g.textAlign = "center"; g.font = "700 30px 'Nunito Sans', sans-serif"; g.fillStyle = "#cfd8c8"; g.fillText("No auctions right now", W / 2, 220); g.font = "600 22px 'Nunito Sans', sans-serif"; g.fillText("Start one in the Market window: Auctions", W / 2, 260); }
-  list.slice(0, 4).forEach((A, i) => { const y = 135 + i * 66, name = it => it.t === "s" ? CREATURES[it.k].name + " species" : CREATURES[it.d.k].name + ", " + trStage(it.d.k, it.d.s);
+  g.textAlign = "left"; if (!list.length) { g.textAlign = "center"; g.font = "700 30px 'Nunito Sans', sans-serif"; g.fillStyle = "#cfd8c8"; g.fillText("No auctions right now", W / 2, 260); g.font = "600 22px 'Nunito Sans', sans-serif"; g.fillText("Start one in the Market window: Auctions", W / 2, 300); }
+  list.slice(0, 6).forEach((A, i) => { const y = 120 + i * 64, name = it => it.t === "s" ? CREATURES[it.k].name + " species" : CREATURES[it.d.k].name + ", " + trStage(it.d.k, it.d.s);
     g.fillStyle = "rgba(255,255,255,.08)"; g.fillRect(24, y - 4, W - 48, 58); g.fillStyle = "#fff"; g.font = "800 26px 'Nunito Sans', sans-serif"; g.fillText(name(A.it).slice(0, 30), 36, y + 24);
     g.font = "600 19px 'Nunito Sans', sans-serif"; g.fillStyle = "#cfe3c4"; g.fillText((A.top ? "Top bid " + A.top + " by " + A.topWho : "Starts at " + A.st) + "  ·  from " + A.seller, 36, y + 47);
     g.textAlign = "right"; g.fillStyle = A.left <= 10 ? "#ff8a8a" : "#ffd76a"; g.font = "800 28px 'Nunito Sans', sans-serif"; g.fillText(mkTime(A.left), W - 36, y + 34); g.textAlign = "left"; });
-  if (list.length > 4) { g.textAlign = "center"; g.fillStyle = "#cfd8c8"; g.font = "600 18px 'Nunito Sans', sans-serif"; g.fillText("+ " + (list.length - 4) + " more on the board (press E)", W / 2, Ht - 22); }
+  if (list.length > 6) { g.textAlign = "center"; g.fillStyle = "#cfd8c8"; g.font = "600 18px 'Nunito Sans', sans-serif"; g.fillText("+ " + (list.length - 6) + " more on the board (press E)", W / 2, Ht - 22); }
   B.tex.needsUpdate = true; }
-function mkHallShow(on) { if (on && !MKH.g) mkHallBuild(); if (!MKH.g || MKH.on === on) return; MKH.on = on; MKH.g.visible = on;
+/* no tall grass inside the hall (it hid the stalls): the grass shader gets a hall mask, switched on while the hall shows */
+function mkGrassMask(on) { try { if (typeof grass === "undefined" || !grass.material) return; if (!grassU.mkHall) { grassU.mkHall = { value: new THREE.Vector3() }; const m = grass.material;
+    m.vertexShader = m.vertexShader.replace("uniform vec2 center;", "uniform vec3 mkHall; uniform vec2 center;").replace("h *= 1.0 - vilG(w);", "h *= 1.0 - vilG(w); if (mkHall.z > 0.0) h *= smoothstep(mkHall.z - 2.0, mkHall.z + 2.0, length(w - mkHall.xy));"); m.needsUpdate = true; }
+  grassU.mkHall.value.set(MK_HALL.x, MK_HALL.z, on ? MK_HALL.r + 1 : 0); } catch (e) { console.warn("hall grass", e); } }
+function mkHallShow(on) { if (on && !MKH.g) mkHallBuild(); if (!MKH.g || MKH.on === on) return; MKH.on = on; MKH.g.visible = on; mkGrassMask(on);
   if (on) MKH.blk.forEach(b => blockers.push(b)); else { for (let i = blockers.length - 1; i >= 0; i--) if (MKH.blk.includes(blockers[i])) blockers.splice(i, 1); MKH.stalls.forEach(st => mkStallClear(st)); } }
 function mkStallClear(st) { st.shows.forEach(o => { if (o.api) { st.g.remove(o.api.root); o.api.root.traverse(q => { if (q.geometry) q.geometry.dispose(); }); } if (o.egg) st.g.remove(o.egg); }); st.shows = []; st.showKey = ""; }
 function mkStallTag(st, text) { if (st.tagKey === text) return; st.g.remove(st.tag); st.tag.material.map.dispose(); st.tag.material.dispose(); st.tag = mpTag(text, null, false, null); st.tag.position.set(0, 5.6, -0.6); st.tag.scale.set(7, 3.5, 1); st.g.add(st.tag); st.tagKey = text; }
@@ -46172,18 +46182,60 @@ function mkHallTick(dt) { if (!mkInMarket() || !started) { mkHallShow(false); MK
   MKH.stalls.forEach((st, i) => { const s = sellers[i]; st.peer = s ? s.peer : null; if (!s) { mkStallTag(st, "Free stall"); mkStallShow(st, []); return; } mkStallTag(st, s.name + "'s stall · " + s.items.length + " for sale"); mkStallShow(st, s.items); st.shows.forEach(o => { if (o.api) { o.t += dt; try { o.api.update(dt, 0, 0, 0); } catch (e) {} } }); });
   /* the bid board shows my auction too */
   const board = mkAucAll(); if (MK.auc) board.push({ id: MK.auc.id, it: MK.auc.it, st: MK.auc.st, top: MK.auc.top ? MK.auc.top.amt : 0, topWho: MK.auc.top ? MK.auc.top.who : "", seller: "you", left: Math.max(0, Math.ceil((MK.auc.end - Date.now()) / 1000)) }); board.sort((a, b) => a.left - b.left); mkBoardDraw(board);
-  const nb = Math.hypot(player.x - MK_HALL.x, player.z - MK_HALL.z) < 9 + sizeK() * 2; if (nb !== MKH.nearBoard) { MKH.nearBoard = nb; }
+  const nb = Math.hypot(player.x - MK_HALL.x, player.z - MK_HALL.z) < 15 + sizeK() * 2; if (nb !== MKH.nearBoard) { MKH.nearBoard = nb; }
   /* near a stall? */
   let near = -1, nd = 6 + sizeK() * 2; MKH.stalls.forEach((st, i) => { const d = Math.hypot(player.x - st.x, player.z - st.z); if (st.peer && d < nd) { nd = d; near = i; } });
-  const hk = near >= 0 ? "s" + near + MKH.stalls[near].tagKey : nb ? "b" : ""; if (hk !== MKH.hintKey) { MKH.hintKey = hk; MKH.near = near; const h = $("mkHint"); h.hidden = !hk; if (near >= 0) h.textContent = "Press E to see " + (MKH.stalls[near].peer === me ? "your stall" : MKH.stalls[near].tagKey.replace(/ · .*/, "")); else if (nb) h.textContent = "Press E to open the bid board"; } }
+  const nf = fyTick(dt); MKH.nearFy = nf && near < 0;
+  const hk = near >= 0 ? "s" + near + MKH.stalls[near].tagKey : nf ? "f" : nb ? "b" : ""; if (hk !== MKH.hintKey) { MKH.hintKey = hk; MKH.near = near; const h = $("mkHint"); h.hidden = !hk; if (near >= 0) h.textContent = "Press E to see " + (MKH.stalls[near].peer === me ? "your stall" : MKH.stalls[near].tagKey.replace(/ · .*/, "")); else if (nf) h.textContent = "Press E to talk to Fyraetia"; else if (nb) h.textContent = "Press E to open the bid board"; } }
+/* ---------- FYRAETIA in the Market (Petra 2026-11-28: "my persona ... in the market ... a rare thing to see her, but if you pay her ... she'll tell you a tip") ----------
+   Petra's persona, the flower fairy shopkeeper, now and then takes her "break" in the trading hall. There is no server logic, so her visits come from the clock:
+   each hour has a 1 in 5 chance of a visit, lasting FY.mins minutes at a minute picked from the hour, so everyone in the Market sees her at the same time,
+   at the same spot. Walk up and press E: pay FY.price coins (counts toward your visit budget) for one tip; tips don't repeat until you've heard them all.
+   Her lines and tips come from Petra's lines doc ("Market tips"); when she writes her own versions, they replace the drafts in FY_LINES / FY_TIPS. */
+const FY = { price: 100, mins: 6, chance: 0.2, r: 15, g: null, api: null, tag: null, seen: "", force: null };
+const FY_LINES = { hi: "Shh! I'm on my break. But for 100 coins, I'll tell you a secret.", paid: "Ooh, thank you! This goes straight to my quota.", broke: "No coins, no tips. Even secrets cost money!", bye: "(floats away before you can say goodbye)" };
+const FY_TIPS = [
+  "Look at what other stalls are asking before you set your price. Nobody buys the most expensive one first!",
+  "Creatures with magic sell for way more. Plain ones are cheaper to buy, though!",
+  "A creature with godhood is worth a fortune. Don't sell it cheap!",
+  "Check the Wanted posts. Someone might already be waiting to pay for what you have.",
+  "In an auction, a late bid puts the clock back to 10 seconds, so sneaky last-second bids don't work. Bid what it's worth to you!",
+  "If a trade warns you that you're giving more, listen to it. I don't make the rules. Okay, I make some.",
+  "Your stall only works while you're here. Sell when the Market is busy!",
+  "If nobody buys, wait a bit. Prices go up when people get bored."];
+const fyHash = n => { n = Math.imul((n ^ 61) ^ (n >>> 16), 9); n ^= n >>> 4; n = Math.imul(n, 0x27d4eb2d); n ^= n >>> 15; return (n >>> 0) / 4294967296; };
+/* is she in the hall right now? the same answer for every player (it only depends on the time) */
+function fyVisit(t = Date.now()) { if (FY.force) return FY.force; const hr = Math.floor(t / 3600000); if (fyHash(hr * 7 + 1) >= FY.chance) return null;
+  const start = hr * 3600000 + Math.floor(fyHash(hr * 7 + 2) * (60 - FY.mins)) * 60000, end = start + FY.mins * 60000;
+  return t >= start && t < end ? { id: hr, end, a: fyHash(hr * 7 + 3) * 6.2832 } : null; }
+function fyTip() { let heard = []; try { heard = JSON.parse(localStorage.getItem("wildborn-fy-tips") || "[]"); } catch (e) {} if (!Array.isArray(heard) || heard.length >= FY_TIPS.length) heard = [];
+  const left = FY_TIPS.map((_, i) => i).filter(i => !heard.includes(i)), i = left[Math.floor(Math.random() * left.length)]; heard.push(i); try { localStorage.setItem("wildborn-fy-tips", JSON.stringify(heard)); } catch (e) {} return FY_TIPS[i]; }
+function fyPay() { if (!fyVisit()) { MK.fyLine = FY_LINES.bye; return mkRender(true); } if (coins < FY.price) { MK.fyLine = FY_LINES.broke; return mkRender(true); }
+  if (FY.price > mkLeft()) { MK.fyLine = mkOverText(FY.price); return mkRender(true); }
+  coins -= FY.price; mkSpend(FY.price); saveCoins(); try { showCoins(); } catch (e) {} MK.fyTip = fyTip(); MK.fyLine = FY_LINES.paid; mkRender(true); }
+function fyRender(box) { const here = !!fyVisit(); box.append(mkEl("h3", "", "Fyraetia"), mkEl("div", "mkRow mkInbox", here ? MK.fyLine || FY_LINES.hi : FY_LINES.bye));
+  if (MK.fyTip) { const t = mkEl("div", "mkRow"); t.append(mkEl("div", "mkInfo", "Tip: " + MK.fyTip)); box.append(t); }
+  const bb = mkEl("div", "mkBtns"); if (here) { const p = mkEl("button", "", (MK.fyTip ? "Another tip" : "Pay for a tip") + " (" + FY.price + " coins)"); p.onclick = fyPay; bb.append(p); }
+  const back = mkEl("button", "ghost", "Back to the Market"); back.onclick = () => { MK.fy = false; mkRender(true); }; bb.append(back); box.append(bb); }
+/* her model in the hall: Petra's flower fairy (fairy.js) when the game has it, otherwise a simple glowing flower */
+function fyModel() { if (typeof buildFlowerFairy === "function") { try { const root = buildFlowerFairy("f"); return { root, update: dt => root.userData.update && root.userData.update(dt) }; } catch (e) { console.warn("fairy", e); } }
+  const root = new THREE.Group(), pet = std("#a184cf", { em: "#7552ad", ei: 0.4 }); for (let i = 0; i < 6; i++) { const p = new THREE.Mesh(new THREE.SphereGeometry(0.35, 10, 8), pet); p.scale.set(1, 0.35, 0.6); p.position.set(Math.cos(i) * 0.4, 1.1, Math.sin(i) * 0.4); root.add(p); }
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), std("#f8e2d2")); head.position.y = 1.6; root.add(head); return { root, update: () => {} }; }
+function fyTick(dt) { const v = fyVisit(), C = MK_HALL;
+  if (!v || !MKH.g || (FY.g && FY.vid !== v.id)) { if (FY.g) { MKH.g.remove(FY.g); FY.g = null; FY.api = null; if (MK.fy && $("mkWin") && !$("mkWin").hidden) mkRender(true); } if (!v || !MKH.g) return false; }
+  if (!FY.g) { FY.g = new THREE.Group(); FY.api = fyModel(); FY.g.add(FY.api.root); const tag = mpTag("Fyraetia", null, false, null); tag.position.y = 3.2; tag.scale.set(5, 2.5, 1); FY.g.add(tag);
+    const x = Math.cos(v.a) * FY.r, z = Math.sin(v.a) * FY.r; FY.g.position.set(x, H(C.x + x, C.z + z) - H(C.x, C.z), z); FY.g.rotation.y = v.a; FY.t = 0; FY.vid = v.id; MKH.g.add(FY.g);   /* faces the middle (she's built facing +x) */
+    if (FY.seen !== v.id) { FY.seen = v.id; toast("Fyraetia is in the Market!", "She's only here for a few minutes. Find her in the hall and press E.", 6); } }
+  FY.t += dt; FY.api.root.position.y = 0.4 + Math.sin(FY.t * 1.6) * 0.15; try { FY.api.update(dt); } catch (e) {}
+  return Math.hypot(player.x - (C.x + FY.g.position.x), player.z - (C.z + FY.g.position.z)) < 6 + sizeK() * 2; }
 { const _mt = mpTick; mpTick = function (dt) { _mt(dt); if (MP.room) try { mkHallTick(dt); } catch (e) { console.warn("hall", e); } }; }
-addEventListener("keydown", e => { if (e.key.toLowerCase() !== "e" || e.repeat || !started || (MKH.near < 0 && !MKH.nearBoard) || !mkInMarket()) return; if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+addEventListener("keydown", e => { if (e.key.toLowerCase() !== "e" || e.repeat || !started || (MKH.near < 0 && !MKH.nearBoard && !MKH.nearFy) || !mkInMarket()) return; if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (MKH.near < 0 && MKH.nearFy) { MK.fy = true; MK.fyTip = ""; MK.fyLine = ""; mkOpen(true); return; }
   if (MKH.near < 0) { MK.tab = "auc"; MK.only = null; MK.aucView = null; mkOpen(true); return; }
   const st = MKH.stalls[MKH.near]; if (!st || !st.peer) return; MK.only = st.peer === mkMe() ? null : st.peer; MK.tab = st.peer === mkMe() ? "sell" : "buy"; mkOpen(true); });
 (function mkHallUI() { const h = document.createElement("div"); h.id = "mkHint"; h.hidden = true; h.className = "plate"; h.style.cssText = "position:fixed;left:50%;bottom:120px;transform:translateX(-50%);padding:8px 16px;z-index:20;font-weight:800;pointer-events:none"; document.body.append(h);
   setInterval(() => { if (!started || !mkInMarket()) { if (!h.hidden) h.hidden = true; MKH.near = -1; MKH.nearBoard = false; MKH.hintKey = ""; if (!started || !MP.room) mkHallShow(false); } }, 500); })();
-if (TEST) window.__mkh = { MKH, MK_HALL };
-
+if (TEST) window.__mkh = { MKH, MK_HALL, FY, fyVisit, fyPay };
 
 /* ================= SPECIAL ABILITIES (Petra 2026-11-24) =================
    One self-contained module. Number keys 1-0 trigger abilities, each with its own recharge time; an ability bar shows them.
@@ -48402,7 +48454,7 @@ const mo = new MutationObserver(() => { const d = document.getElementById("pickD
 /* Petra 2026-11-28: the creature page must NOT say which creatures can have magic, so this line is switched off */ if (false) try { mo.observe(document.getElementById("start"), { childList: true, subtree: true }); } catch (e) {}
 
 /* ================= preview test panel (?magic) ================= */
-window.__MG = { _mp: () => (typeof MP !== "undefined" ? MP : null), _mh: () => (typeof MP_HANDLERS !== "undefined" ? MP_HANDLERS : null), _runes: () => ({ MYRUNES, REMOTE_RUNES }), snap(px, py, pz, lx, ly, lz) { camera.position.set(px, py, pz); camera.lookAt(lx, ly, lz); renderer.render(scene, camera); }, MG, MAGIC, SP, TYPES, rollBirth, rollTeen, rollBaby, cast, castSpec, _revive: () => reviveSpirit(), affinity: k => AFFINITY[k] || AFFINITY[String((CREATURES[k] || {}).name || '').toLowerCase()] || null, findEyes, applyEyes, refreshEyes, BUFF, get bodyH() { return bodyH; }, set(list) { MG.list = list.filter(m => MAGIC[m]); MG.cd = {}; mgSave(); hudSig = ""; refreshEyes(); }, sim(kind, n = 10000) { const c = { none: 0 }; for (let i = 0; i < n; i++) { let l = rollBirth(kind); if (!l.length) l = rollTeen(kind); if (!l.length) c.none++; l.forEach(m => c[m] = (c[m] || 0) + 1); } return c; } };
+window.__MG = { findEyes, _mp: () => (typeof MP !== "undefined" ? MP : null), _mh: () => (typeof MP_HANDLERS !== "undefined" ? MP_HANDLERS : null), _runes: () => ({ MYRUNES, REMOTE_RUNES }), snap(px, py, pz, lx, ly, lz) { camera.position.set(px, py, pz); camera.lookAt(lx, ly, lz); renderer.render(scene, camera); }, MG, MAGIC, SP, TYPES, rollBirth, rollTeen, rollBaby, cast, castSpec, _revive: () => reviveSpirit(), affinity: k => AFFINITY[k] || AFFINITY[String((CREATURES[k] || {}).name || '').toLowerCase()] || null, findEyes, applyEyes, refreshEyes, BUFF, get bodyH() { return bodyH; }, get statusFx() { return { stun: stunT, dots: MYDOTS, heal: healOver }; }, set(list) { MG.list = list.filter(m => MAGIC[m]); MG.cd = {}; mgSave(); hudSig = ""; refreshEyes(); }, sim(kind, n = 10000) { const c = { none: 0 }; for (let i = 0; i < n; i++) { let l = rollBirth(kind); if (!l.length) l = rollTeen(kind); if (!l.length) c.none++; l.forEach(m => c[m] = (c[m] || 0) + 1); } return c; } };
 if (MG_TEST) { const p = document.createElement("div"); p.id = "mgPanel"; p.className = "plate";
   p.style.cssText = "position:fixed;right:16px;top:150px;z-index:60;padding:10px 12px;width:230px;font-size:12.5px;display:flex;flex-direction:column;gap:6px;max-height:calc(100% - 330px);overflow:auto";
   const opts = Object.values(TYPES).map(T => { const ids = [T.weak, T.plain, ...T.special, T.strong].filter(Boolean); return '<optgroup label="' + T.name + '">' + ids.map(id => '<option value="' + id + '">' + MAGIC[id].name + (MAGIC[id].tier === "weak" ? " (weak)" : MAGIC[id].tier === "strong" ? " (strongest)" : MAGIC[id].tier === "special" ? " (special)" : "") + "</option>").join("") + "</optgroup>"; }).join("");
@@ -48420,6 +48472,314 @@ if (MG_TEST) { const p = document.createElement("div"); p.id = "mgPanel"; p.clas
   p.querySelector("#mgOdds").onclick = () => { const c = window.__MG.sim(KIND, 20000), n = 20000; const lines = Object.entries(c).sort((a, b) => b[1] - a[1]).map(([k, v]) => (k === "none" ? "No magic" : MAGIC[k].name) + ": " + (v / n * 100).toFixed(1) + "%"); out.textContent = CR().name + " (20,000 test births)\n" + lines.join("\n"); blur(); };
   const showP = () => { p.hidden = !started; requestAnimationFrame(showP); }; showP(); }
 })();
+
+/* ================= STATUS BAR (Petra 2026-11-29) =================
+   A row of small chips at the bottom left of the screen, just above the key help, showing what is affecting your creature right now.
+   Red chips are ailments (hungry, thirsty, hurt, tired ...), green chips are benefits (magic shields, healing, night armor ...).
+   Hover a chip to read what it does. It replaces the old "! Hungry" list under the stat panel.
+
+   OTHER MODULES ADD THEIR OWN EFFECTS (mutations, sicknesses, potions ...), two ways:
+   1. Something that is on while a condition holds (checked a few times a second):
+        WB_STATUS.add({ id: "moonborn", icon: "🌙", name: "Moonborn", good: true,
+                        desc: "Sees in the dark and runs faster at night.", when: () => night.k > 0.5 });
+      `when` may also return an object to change the chip for now: { name, desc, left (seconds), good, icon }, or false to hide it.
+   2. Something that lasts a set time:
+        WB_STATUS.timed({ id: "poison", icon: "🤢", name: "Poisoned", good: false, desc: "Losing health." }, 10);
+      WB_STATUS.clear("poison") ends it early. Timed chips count down by themselves.
+   Ids must be unique; adding the same id again replaces it. Ailments show first, then benefits. */
+(function () {
+  const css = document.createElement("style"); css.textContent = `
+#wbStatus { position: fixed; left: 16px; bottom: 84px; z-index: 6; display: flex; flex-wrap: wrap; gap: 6px; max-width: min(620px, calc(100vw - 180px)); pointer-events: none; }
+#wbStatus .st { pointer-events: auto; display: flex; align-items: center; gap: 6px; padding: 4px 11px 4px 7px; border-radius: 999px; font: 800 12.5px var(--body, system-ui, sans-serif); line-height: 1.2; cursor: default; backdrop-filter: blur(6px); }
+#wbStatus .st i { font-style: normal; font-size: 15px; }
+#wbStatus .st em { font-style: normal; font-weight: 700; opacity: .75; font-variant-numeric: tabular-nums; }
+#wbStatus .st.good { background: rgba(26, 70, 52, .78); border: 1px solid rgba(140, 240, 180, .55); color: #d6ffe6; }
+#wbStatus .st.bad { background: rgba(110, 30, 40, .8); border: 1px solid rgba(255, 140, 150, .6); color: #ffdbe0; }
+#wbStatus .st.bad.worse { background: rgba(150, 20, 40, .88); animation: pulse 0.9s ease-in-out infinite; }
+#wbStatusTip { position: fixed; z-index: 40; max-width: 250px; padding: 8px 10px; font-size: 12.5px; pointer-events: none; }
+@media (max-width: 640px) { #wbStatus { bottom: 120px; max-width: calc(100vw - 32px); } #wbStatus .st { font-size: 11.5px; } }`;
+  document.head.appendChild(css);
+  const bar = document.createElement("div"); bar.id = "wbStatus"; bar.hidden = true; document.body.appendChild(bar);
+  const tip = document.createElement("div"); tip.id = "wbStatusTip"; tip.className = "plate"; tip.hidden = true; document.body.appendChild(tip);
+
+  const LIST = [];          /* effects with a `when` */
+  const TIMED = {};         /* id -> { e, left } */
+  const api = {
+    add(e) { if (!e || !e.id) return; const i = LIST.findIndex(x => x.id === e.id); if (i >= 0) LIST[i] = e; else LIST.push(e); },
+    remove(id) { const i = LIST.findIndex(x => x.id === id); if (i >= 0) LIST.splice(i, 1); delete TIMED[id]; },
+    timed(e, secs) { if (e && e.id) TIMED[e.id] = { e, left: secs }; },
+    clear(id) { delete TIMED[id]; },
+    active() { return current.map(c => ({ id: c.id, name: c.name, good: c.good, left: c.left })); }
+  };
+  self.WB_STATUS = api;
+
+  /* ---- what the game already has ---- */
+  const pct = k => k === "hp" ? player.hp / maxHp() * 100 : player[k];
+  const lvl = k => { const v = pct(k); return v < 12 ? 2 : v < 30 ? 1 : 0; };
+  api.add({ id: "food", good: false, when: () => { const l = lvl("food"); if (!l) return false; const sun = CR().sun;
+    return { icon: sun ? "🌥️" : "🍖", name: sun ? (l === 2 ? "Fading" : "Needs sun") : (l === 2 ? "Starving" : "Hungry"), worse: l === 2,
+      desc: sun ? "You live on sunlight. Sit in the sun with X to soak it up." : CR().herb ? "Find a glowberry bush and hold E to eat." : "Catch something and eat it." + (l === 2 ? " You are losing health!" : "") }; } });
+  api.add({ id: "water", good: false, when: () => { const l = lvl("water"); if (!l) return false; const sw = CR().swim;
+    return { icon: sw ? "🏜️" : "💧", name: sw ? "Drying out" : (l === 2 ? "Very thirsty" : "Thirsty"), worse: l === 2,
+      desc: sw ? "Get back into the water." : "Find the river and hold E to drink." + (l === 2 ? " You are losing health!" : "") }; } });
+  api.add({ id: "hp", good: false, when: () => { const l = lvl("hp"); if (!l) return false;
+    return { icon: "🩹", name: l === 2 ? "Badly hurt" : "Hurt", worse: l === 2, desc: "Press Z to sleep somewhere safe and heal." }; } });
+  api.add({ id: "tired", icon: "😮‍💨", name: "Out of breath", good: false, desc: "Your stamina ran out. Walk for a bit and it comes back.", when: () => !!player.tired });
+  api.add({ id: "nightArmor", icon: "🌑", name: "Night armor", good: true, when: () => !!(CR().nightArmor && night.k > 0.5) && { desc: "At night you take " + Math.round((1 - CR().nightArmor) * 100) + "% less damage." } });
+  api.add({ id: "bloom", icon: "🌸", name: "Bloom", good: true, desc: "Animals in front of you are frozen. Bite them now!", when: () => player.bloomT > 0 && { left: player.bloomT } });
+
+  /* magic buffs (from the magic module, if it is loaded) */
+  const MAGIC_FX = {
+    armor: ["🛡️", "Shield", "You take less damage."], speed: ["💨", "Fast", "You run faster."], invis: ["👻", "Hidden", "Animals can't see you. Attacking shows you again."],
+    venom: ["🐍", "Venom bites", "Your bites poison what you bite."], rain: ["🌧️", "Rain", "A rain cloud follows you and puts out fires."],
+    burnTouch: ["🔥", "Magma skin", "Animals that touch you get burned."], zapTouch: ["⚡", "Static", "Animals that touch you get zapped."] };
+  function magicChips(out) { const M = window.__MG; if (!M || !M.BUFF) return; for (const n in M.BUFF) { const b = M.BUFF[n], f = MAGIC_FX[n] || ["✨", n, "A magic effect."];
+    if (b && b.left > 0) out.push({ id: "mg-" + n, icon: f[0], name: f[1], desc: f[2], good: true, left: b.left }); }
+    const fx = M.statusFx; if (!fx) return;
+    if (fx.heal && fx.heal.left > 0) out.push({ id: "mg-heal", icon: "💚", name: "Healing", desc: "Magic is slowly healing you.", good: true, left: fx.heal.left });
+    /* bad magic on ME (another player's spells): stun/freeze, burning, poison */
+    if (fx.stun > 0) out.push({ id: "mg-stun", icon: "🥶", name: "Can't move", desc: "Someone's magic froze or stunned you. It wears off soon.", good: false, worse: true, left: fx.stun });
+    const dot = (col, id, icon, name, desc) => { let left = 0; (fx.dots || []).forEach(d => { if (d.col === col && d.left > left) left = d.left; }); if (left > 0) out.push({ id, icon, name, desc, good: false, worse: true, left }); };
+    dot("#ff7a2a", "mg-burn", "🔥", "Burning", "Fire magic set you alight. You lose health until it goes out.");
+    dot("#b6ff3a", "mg-poison", "🤢", "Poisoned", "Poison magic is in you. You lose health until it wears off."); }
+
+  /* ---- drawing ---- */
+  let current = [], sig = "", lastT = performance.now();
+  function collect() { const out = [];
+    LIST.forEach(e => { let r; try { r = e.when ? e.when() : true; } catch (err) { r = false; } if (!r) return; out.push(Object.assign({}, e, typeof r === "object" ? r : {})); });
+    for (const id in TIMED) { const t = TIMED[id]; out.push(Object.assign({}, t.e, { left: t.left })); }
+    try { magicChips(out); } catch (e) {}
+    return out.filter(c => !c.good).concat(out.filter(c => c.good)); }
+  const secs = s => s >= 60 ? Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0") : Math.ceil(s) + "s";
+  function tick() { const now = performance.now(), dt = Math.min(1, (now - lastT) / 1000); lastT = now;
+    if (!(typeof paused !== "undefined" && paused)) for (const id in TIMED) { TIMED[id].left -= dt; if (TIMED[id].left <= 0) delete TIMED[id]; }
+    if (!started || player.dead) { bar.hidden = true; tip.hidden = true; return; }
+    current = collect();
+    const keys = document.getElementById("keys"); if (keys && !keys.hidden) { const r = keys.getBoundingClientRect(); if (r.height) bar.style.bottom = Math.max(16, innerHeight - r.top + 8) + "px"; } else bar.style.bottom = "";
+    const s = current.map(c => c.id + "|" + c.name + "|" + c.icon + "|" + !!c.good + "|" + !!c.worse).join(";");
+    if (s !== sig) { sig = s; bar.innerHTML = current.map((c, i) => '<div class="st ' + (c.good ? "good" : "bad") + (c.worse ? " worse" : "") + '" data-i="' + i + '"><i>' + (c.icon || "•") + "</i>" + c.name + "<em></em></div>").join("");
+      bar.querySelectorAll(".st").forEach(el => { el.onmouseenter = () => { const c = current[+el.dataset.i]; if (!c) return; tip.innerHTML = "<b>" + c.name + "</b><br>" + (c.desc || ""); tip.hidden = false; const r = el.getBoundingClientRect(); tip.style.left = r.left + "px"; tip.style.bottom = (innerHeight - r.top + 8) + "px"; }; el.onmouseleave = () => { tip.hidden = true; }; }); }
+    bar.querySelectorAll(".st").forEach(el => { const c = current[+el.dataset.i], em = el.querySelector("em"), t = c && c.left > 0 ? secs(c.left) : ""; if (em.textContent !== t) em.textContent = t; });
+    bar.hidden = !current.length; if (!current.length) tip.hidden = true;
+    const old = document.getElementById("alert"); if (old) old.style.display = "none"; }   /* the old alert list: the bar shows those now */
+  setInterval(tick, 250);
+})();
+
+/* ================= MUTATIONS (Petra 2026-11-29, thread "Design creature mutations") =================
+   Rare luck you're born with. Rolled when a NEW creature hatches (never for creatures you already have) and for babies.
+   - Look mutations change how the creature looks: one main look (Leucistic, Golden, Ruby, Albino, Melanistic, Split, Starry, Glassy, Gilded)
+     plus one extra (Piebald or Odd eyes). Up to 2 looks, only one of them a colour.
+   - Stat mutations only change stats (never looks): up to 3, each of the 3 rolls has the same chance. Sunkissed and Moonborn never together.
+   - Babies roll with twice the chance, and each mutation a parent has passes on 40% of the time.
+   - No wild or herd animal ever has one. No hatch popup: looks show on the body, stats show as green chips in the status bar.
+   Stored inside the creature's look: look.m = { l: main look 0-9, x: "" | "pie" | "odd", s: [stat ids] }, so it is saved with the creature and
+   travels with it through trades, Market stalls, auctions and Wanted posts without touching those modules' save keys.
+   One self-contained module, appended after status.js inside the game's IIFE. It wraps begin, layEgg, updatePlayer, hurt, bite, updateSky,
+   showSlots, famRollBaby, trGiveFromChoice, trTheirs, mkFromSlot, mkCleanItem, mkSuggest, mkDesc and mkStatLines. */
+const MUT_LOOK = [null,
+  { id: 1, name: "Leucistic", odds: 50, val: 800, desc: "Snow white all over, but the eyes stay their normal colour." },
+  { id: 2, name: "Golden", odds: 50, val: 800, desc: "A warm gold coat. Glowing parts turn golden too." },
+  { id: 3, name: "Ruby", odds: 50, val: 800, desc: "A deep red coat. Glowing parts turn rose red." },
+  { id: 4, name: "Albino", odds: 100, val: 1500, desc: "White with a soft pink tint, pink-red eyes and pale glowing parts." },
+  { id: 5, name: "Melanistic", odds: 100, val: 1500, desc: "Almost black, so the glowing parts stand out brighter." },
+  { id: 6, name: "Split", odds: 500, val: 5000, desc: "The left and right halves are two different colours." },
+  { id: 7, name: "Starry", odds: 500, val: 5000, desc: "A dark night-blue coat with tiny twinkling stars that shine brightest at night." },
+  { id: 8, name: "Glassy", odds: 2000, val: 15000, desc: "See-through like glass, with glowing edges." },
+  { id: 9, name: "Gilded", odds: 2000, val: 15000, desc: "Thin glowing gold veins across the body." } ];
+const MUT_EXTRA = { pie: { name: "Piebald", odds: 20, val: 300, desc: "Big white patches." }, odd: { name: "Odd eyes", odds: 20, val: 300, desc: "Each eye is a different colour: one blue, one gold." } };
+const MUT_STAT = {
+  giant: { name: "Giant", icon: "🦣", desc: "A bit bigger, with 10% more health." },
+  swift: { name: "Swift", icon: "💨", desc: "10% faster." },
+  jaw: { name: "Strong jaw", icon: "🦷", desc: "Attacks do 10% more damage." },
+  hide: { name: "Thick hide", icon: "🛡️", desc: "Takes 10% less damage." },
+  owl: { name: "Owl eyes", icon: "🦉", desc: "Sees much better in the dark." },
+  lungs: { name: "Big lungs", icon: "🫁", desc: "15% more stamina, and holds its breath longer underwater." },
+  stomach: { name: "Iron stomach", icon: "🍖", desc: "Gets hungry and thirsty more slowly." },
+  healer: { name: "Quick healer", icon: "💗", desc: "Heals faster." },
+  sun: { name: "Sunkissed", icon: "☀️", desc: "In daylight it heals and gets its stamina back faster." },
+  moon: { name: "Moonborn", icon: "🌙", desc: "At night it sees better in the dark and is a little faster." } };
+const MUT_STAT_ODDS = 40, MUT_STAT_VAL = 1000, MUT_PASS = 0.4;
+
+/* ---------- data ---------- */
+function mutClean(m) { if (!m || typeof m !== "object") return null; const l = Math.max(0, Math.min(9, (Array.isArray(m) ? m[0] : m.l) | 0)), xr = Array.isArray(m) ? m[1] : m.x, x = MUT_EXTRA[xr] ? xr : "";
+  const sr = Array.isArray(m) ? m[2] : m.s, s = []; if (Array.isArray(sr)) sr.forEach(id => { if (typeof id === "string" && MUT_STAT[id] && !s.includes(id) && s.length < 3 && !(id === "sun" && s.includes("moon")) && !(id === "moon" && s.includes("sun"))) s.push(id); });
+  return l || x || s.length ? { l, x, s } : null; }
+const mutOf = look => mutClean(look && look.m);
+const mutHas = id => { const m = mutOf(player.look); return !!(m && m.s.includes(id)); };
+function mutNames(m) { m = mutClean(m); if (!m) return []; const out = []; if (m.l) out.push(MUT_LOOK[m.l].name); if (m.x) out.push(MUT_EXTRA[m.x].name); m.s.forEach(id => out.push(MUT_STAT[id].name)); return out; }
+function mutRoll(parents, baby) { const P = (parents || []).map(mutClean).filter(Boolean), k = baby ? 2 : 1, R = Math.random;
+  let l = 0; for (const p of P) if (p.l && R() < MUT_PASS) { l = p.l; break; }
+  if (!l) { const ids = [1, 2, 3, 4, 5, 6, 7, 8, 9].sort(() => R() - 0.5); for (const id of ids) if (R() < k / MUT_LOOK[id].odds) { l = id; break; } }
+  let x = ""; for (const p of P) if (p.x && R() < MUT_PASS) { x = p.x; break; }
+  if (!x) for (const id of ["pie", "odd"].sort(() => R() - 0.5)) if (R() < k / MUT_EXTRA[id].odds) { x = id; break; }
+  const s = []; const ok = id => !s.includes(id) && !(id === "sun" && s.includes("moon")) && !(id === "moon" && s.includes("sun"));
+  [...new Set(P.flatMap(p => p.s))].forEach(id => { if (s.length < 3 && ok(id) && R() < MUT_PASS) s.push(id); });
+  for (let i = s.length; i < 3; i++) if (R() < k / MUT_STAT_ODDS) { const free = Object.keys(MUT_STAT).filter(ok); if (free.length) s.push(free[Math.floor(R() * free.length)]); }
+  return mutClean({ l, x, s }); }
+const mutValue = m => { m = mutClean(m); if (!m) return 0; const st = m.s.length * MUT_STAT_VAL * (m.s.length >= 3 ? 2 : m.s.length === 2 ? 1.5 : 1) / Math.max(1, m.s.length) * m.s.length / Math.max(1, m.s.length);
+  return (m.l ? MUT_LOOK[m.l].val : 0) + (m.x ? MUT_EXTRA[m.x].val : 0) + st; };
+
+/* ---------- looks: a copy of each material of a mutated creature, recoloured in its shader ----------
+   Patterns are pinned to the body: every vertex remembers where it sat on the body when the creature was built (aMP, or the aR0-3 instance
+   rest matrices for fur), so stripes, patches and the Split line never slide while it walks, breathes or swings its tail. */
+const MUT_T = { value: 0 }, MUT_NIGHT = { value: 0 };
+const MUT_GLSL = `uniform float uMut, uPie, uMT, uMF, uMNight;
+float mHash(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+vec3 mHue(vec3 c, float a){ const mat3 toY = mat3(0.299, 0.596, 0.211, 0.587, -0.274, -0.523, 0.114, -0.322, 0.312); const mat3 toR = mat3(1.0, 1.0, 1.0, 0.956, -0.272, -1.106, 0.621, -0.647, 1.703);
+  vec3 y = toY * c; float h = atan(y.z, y.y) + a, ch = length(y.yz); return max(toR * vec3(y.x, ch * cos(h), ch * sin(h)), 0.0); }
+float mLum(vec3 c){ return dot(c, vec3(0.3, 0.59, 0.11)); }
+float mVein(vec3 p){ float n = sin(p.x * 0.9 + sin(p.y * 1.3) * 1.6) * sin(p.z * 1.0 + sin(p.x * 0.8) * 1.5) + 0.45 * sin(p.y * 1.9 + p.z * 1.4); return 1.0 - smoothstep(0.02, 0.1, abs(n)); }
+float mSide(vec3 p){ return smoothstep(-0.25, 0.25, p.z); }
+vec3 mutBody(vec3 c, vec3 p){ float l = mLum(c), m = floor(uMut + 0.5);
+  if (m == 1.0) c = mix(c, vec3(1.0, 0.985, 0.95) * (0.62 + 0.38 * smoothstep(0.0, 0.5, l)), 0.92);
+  else if (m == 2.0) c = vec3(1.0, 0.6, 0.1) * (0.12 + 0.72 * l);
+  else if (m == 3.0) c = vec3(0.6, 0.02, 0.05) * (0.15 + 0.9 * l);
+  else if (m == 4.0) c = vec3(1.0, 0.9, 0.9) * (0.66 + 0.34 * smoothstep(0.0, 0.5, l));
+  else if (m == 5.0) c = vec3(0.022, 0.02, 0.03) * (0.6 + 1.4 * l);
+  else if (m == 6.0) { float mx = max(c.r, max(c.g, c.b)), sat = (mx - min(c.r, min(c.g, c.b))) / max(mx, 0.001); vec3 B = mix(c * vec3(0.26, 0.24, 0.36), mHue(c, 3.0) * 1.1, smoothstep(0.15, 0.4, sat)); c = mix(c, B, mSide(p)); }
+  else if (m == 7.0) c = vec3(0.018, 0.024, 0.075) * (0.7 + 1.6 * l);
+  else if (m == 8.0) c = mix(c, vec3(0.75, 0.92, 1.0) * (0.45 + l), 0.55);
+  else if (m == 9.0) c = mix(c, vec3(1.0, 0.7, 0.18), mVein(p));
+  if (uPie > 0.5) { vec3 q = p * 0.42; float n = sin(q.x * 1.1 + 0.3) * sin(q.y * 1.3 + 1.1) * sin(q.z * 1.2 + 0.4) + 0.35 * sin(q.x * 2.3 + q.z * 1.9 + q.y); c = mix(c, vec3(0.93, 0.91, 0.87), smoothstep(0.12, 0.2, n)); }
+  return c; }
+vec3 mutGlow(vec3 g, vec3 p, float fres){ float m = floor(uMut + 0.5), gl = mLum(g);
+  if (m == 1.0) g = mix(g, vec3(gl) * 1.1, 0.35);
+  else if (m == 2.0) g = mix(g, vec3(1.0, 0.7, 0.2) * gl * 1.6, 0.75);
+  else if (m == 3.0) g = mix(g, vec3(1.0, 0.25, 0.35) * gl * 1.6, 0.75);
+  else if (m == 4.0) g = vec3(1.0, 0.82, 0.88) * gl * 0.7;
+  else if (m == 5.0) g *= 1.5;
+  else if (m == 6.0) g = mix(g, mHue(g, 3.0), mSide(p));
+  else if (m == 7.0) { vec3 q = p * 1.5, cell = floor(q), f = fract(q) - 0.5; float h = mHash(cell); float star = h > 0.8 ? smoothstep(0.32, 0.05, length(f)) : 0.0;
+    float tw = 0.55 + 0.45 * sin(uMT * 2.5 + h * 60.0); g = g * 1.2 + star * tw * vec3(1.0, 0.95, 0.82) * mix(1.2, 3.2, uMNight); }
+  else if (m == 8.0) g += fres * vec3(0.45, 0.85, 1.0) * 1.3;
+  else if (m == 9.0) g += mVein(p) * vec3(1.0, 0.7, 0.18) * (1.2 + 0.4 * sin(uMT * 1.6));
+  return g; }
+vec3 mutGlowS(vec3 g){ float m = floor(uMut + 0.5); if (m == 7.0 || m == 9.0) return g * 1.2; if (m == 8.0) return g; return mutGlow(g, vec3(0.0), 0.0); }
+`;
+const MUT_VS = "varying vec3 vMP;\nattribute vec3 aMP;\n#ifdef USE_INSTANCING\nattribute vec4 aR0, aR1, aR2, aR3;\n#endif\n";
+function mutUniforms(m, F) { return { uMut: { value: m ? m.l : 0 }, uPie: { value: m && m.x === "pie" ? 1 : 0 }, uMF: { value: F }, uMT: MUT_T, uMNight: MUT_NIGHT }; }
+function mutCloneMat(src, U, lite) { const glowOnly = src.isSpriteMaterial || src.isPointsMaterial || src.blending === THREE.AdditiveBlending;
+  const m = src.clone(); m.userData = src.userData;   /* clone() deep-copies userData through JSON; the look uniforms live there, so share it */
+  if (src.isShaderMaterial) { m.uniforms = Object.assign({}, src.uniforms, U); if (!/gl_FragColor/.test(m.fragmentShader)) return m; const i = m.fragmentShader.lastIndexOf("}");
+    m.fragmentShader = MUT_GLSL + m.fragmentShader.slice(0, i) + (glowOnly ? " gl_FragColor.rgb = mutGlowS(gl_FragColor.rgb);\n}" : " gl_FragColor.rgb = mutBody(gl_FragColor.rgb, vec3(0.0));\n}") + m.fragmentShader.slice(i + 1); m.__mutClone = true; return m; }
+  const prev = src.onBeforeCompile, prevKey = src.customProgramCacheKey ? src.customProgramCacheKey.bind(src) : null;
+  if (glowOnly) { m.onBeforeCompile = (sh, r) => { if (prev) prev.call(m, sh, r); Object.assign(sh.uniforms, U); sh.fragmentShader = MUT_GLSL + sh.fragmentShader.replace("#include <tonemapping_fragment>", "gl_FragColor.rgb = mutGlowS(gl_FragColor.rgb);\n#include <tonemapping_fragment>"); };
+    m.customProgramCacheKey = () => (prevKey ? prevKey() : "") + "|mutS"; m.__mutClone = true; return m; }
+  m.onBeforeCompile = (sh, r) => { if (prev) prev.call(m, sh, r); Object.assign(sh.uniforms, U);
+    const vs = sh.vertexShader, j = vs.lastIndexOf("}"); sh.vertexShader = (lite ? "#define MUT_ORIGIN\nvarying vec3 vMP;\n" : MUT_VS) + vs.slice(0, j) + "\n#ifdef USE_INSTANCING\n #ifdef MUT_ORIGIN\n vMP = instanceMatrix[3].xyz;\n#else\n vMP = (mat4(aR0, aR1, aR2, aR3) * vec4(position, 1.0)).xyz;\n#endif\n#else\n vMP = aMP;\n#endif\n}" + vs.slice(j + 1);
+    let fs = "varying vec3 vMP;\n" + MUT_GLSL + sh.fragmentShader.replace("void main() {", "void main() {\n float mFr = 0.0;");
+    const FR = /normal_fragment_begin/.test(fs) && /vViewPosition/.test(fs) ? "pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 2.2)" : "0.0";
+    if (fs.indexOf("#include <emissivemap_fragment>") >= 0) { fs = fs.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n { vec3 pp = vMP * uMF; mFr = " + FR + "; diffuseColor.rgb = mutBody(diffuseColor.rgb, pp); if (floor(uMut + 0.5) == 8.0) diffuseColor.a *= mix(0.25, 1.0, mFr); }");
+      /* glows change at the very end, after the model's own shader has added its glowing tufts and rims */
+      if (/totalEmissiveRadiance/.test(fs) && fs.indexOf("vec3 outgoingLight =") >= 0) fs = fs.replace("vec3 outgoingLight =", "totalEmissiveRadiance = mutGlow(totalEmissiveRadiance, vMP * uMF, mFr);\n vec3 outgoingLight ="); }
+    else if (fs.indexOf("#include <color_fragment>") >= 0) fs = fs.replace("#include <color_fragment>", "#include <color_fragment>\n { vec3 pp = vMP * uMF; diffuseColor.rgb = mutBody(diffuseColor.rgb, pp) + mutGlow(vec3(0.0), pp, 0.0); }");
+    else fs = fs.replace("#include <tonemapping_fragment>", "gl_FragColor.rgb = mutBody(gl_FragColor.rgb, vMP * uMF);\n#include <tonemapping_fragment>");
+    sh.fragmentShader = fs; };
+  m.customProgramCacheKey = () => (prevKey ? prevKey() : "") + (lite ? "|mutO" : "|mut"); if (U.uMut.value === 8) { m.transparent = true; } m.__mutClone = true; return m; }
+/* eyes: a copy of the eye's own material (keeps its shape, skinning and textures), recoloured; painted eyes are greyed then tinted */
+function mutEyeMat(src, hex) { const c = new THREE.Color(hex).convertSRGBToLinear(), m = src.clone(); m.userData = src.userData; m.__mutClone = true; m.__mutEye = true;
+  if (m.color) m.color.copy(c).multiplyScalar(0.6); if (m.emissive) { m.emissive.copy(c); m.emissiveIntensity = Math.max(0.35, Math.min(1, m.emissiveIntensity || 0)); }
+  if (m.map || m.emissiveMap) { if (m.color) m.color.setRGB(1, 1, 1); if (m.emissive) m.emissive.setRGB(1, 1, 1); const tint = { value: c.clone() };
+    m.onBeforeCompile = sh => { sh.uniforms.uEyeT = tint; sh.fragmentShader = "uniform vec3 uEyeT;\n" + sh.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\n diffuseColor.rgb = vec3(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11))) * uEyeT * 1.6;")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n totalEmissiveRadiance = vec3(dot(totalEmissiveRadiance, vec3(0.3, 0.59, 0.11))) * uEyeT * 1.4;"); };
+    m.customProgramCacheKey = () => "mutEyeTint"; }
+  else { m.onBeforeCompile = function () {}; m.customProgramCacheKey = () => "mutEye"; }
+  return m; }
+function mutEyes(api) { let list = []; try { const fe = window.__MG && window.__MG.findEyes; if (typeof fe === "function") list = fe(api); } catch (e) { return []; }
+  if (list.length > 2) { const a = list.filter(e => e.o.material && e.o.material.map), b = list.filter(e => e.o.material && e.o.material.emissive && e.o.material.emissive.getHex() > 0); list = a.length >= 2 ? a : b.length >= 2 ? b : list; }
+  return list; }
+const _mi = new THREE.Matrix4(), _mm = new THREE.Matrix4(), _mv = new THREE.Vector3();
+/* put the rest-pose position of every vertex (relative to the creature's root) on the mesh's geometry */
+function mutPin(o, inv, seen) { if (o.isInstancedMesh) { if (o.userData.mutLite || o.geometry.attributes.aR0) return; const n = o.count, lite = o.userData.mutLite = Object.keys(o.geometry.attributes).length > 4, A = [0, 1, 2, 3].map(() => new Float32Array(n * 4));
+    _mm.multiplyMatrices(inv, o.matrixWorld); for (let i = 0; i < n; i++) { o.getMatrixAt(i, _mi); _mi.premultiply(_mm); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) A[c][i * 4 + r] = _mi.elements[c * 4 + r]; }
+    if (!lite) A.forEach((a, c) => o.geometry.setAttribute("aR" + c, new THREE.InstancedBufferAttribute(a, 4))); return; }   /* busy instanced parts (fur strands with their own bones) get no new attribute (it would pass the GPU limit): they use each copy's own spot, which never moves on the body */
+  if (!o.geometry || !o.geometry.attributes.position) return; _mm.multiplyMatrices(inv, o.matrixWorld);
+  if (seen.has(o.geometry) && !_mm.equals(seen.get(o.geometry)) && !o.isSkinnedMesh && !o.geometry.morphAttributes.position) o.geometry = o.geometry.clone();   /* mirrored parts share one shape */
+  seen.set(o.geometry, _mm.clone()); const P = o.geometry.attributes.position, A = new Float32Array(P.count * 3);
+  for (let i = 0; i < P.count; i++) { _mv.fromBufferAttribute(P, i).applyMatrix4(_mm); A[i * 3] = _mv.x; A[i * 3 + 1] = _mv.y; A[i * 3 + 2] = _mv.z; }
+  o.geometry.setAttribute("aMP", new THREE.BufferAttribute(A, 3)); }
+/* apply (or take off) a creature's look mutation. opts.magicEyes: its eyes already glow with magic, so leave them alone */
+function mutApply(api, m, opts) { if (!api || !api.root) return; const R = api.root, vis = m && (m.l || m.x) ? { l: m.l, x: m.x } : null, sig = JSON.stringify([vis, !!(opts && opts.magicEyes)]);
+  if (R.userData.mutSig === sig && !(opts && opts.recheck)) return;
+  const fresh = R.userData.mutSig !== sig; R.userData.mutSig = sig;
+  if (fresh) { R.traverse(o => { if (o.userData.mutOrig) { o.material = o.userData.mutOrig; delete o.userData.mutOrig; } }); R.userData.mutMap = null; }
+  if (!vis) return;
+  R.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(R.matrixWorld).invert();
+  if (!R.userData.mutU) { const bx = new THREE.Box3(); R.traverse(o => { if (o.isMesh && o.visible && o.geometry && !o.isInstancedMesh && !(o.material && (o.material.transparent || o.material.blending === THREE.AdditiveBlending))) { o.geometry.computeBoundingBox(); bx.union(o.geometry.boundingBox.clone().applyMatrix4(_mm.multiplyMatrices(inv, o.matrixWorld))); } });
+    const sz = bx.isEmpty() ? new THREE.Vector3(2, 2, 2) : bx.getSize(new THREE.Vector3()); R.userData.mutU = mutUniforms(vis, 16 / Math.max(0.01, Math.max(sz.x, sz.y, sz.z))); }
+  const U = R.userData.mutU; U.uMut.value = vis.l; U.uPie.value = vis.x === "pie" ? 1 : 0;
+  const map = R.userData.mutMap || (R.userData.mutMap = new Map()), seen = new Map(), magicMats = new Set(((R.userData.mgEyes) || []).map(e => e.mm));
+  const eyes = new Map(); if (!(opts && opts.magicEyes) && (vis.l === 4 || vis.x === "odd")) mutEyes(api).forEach(e => eyes.set(e.o, e.p.z >= 0 ? 0 : 1));
+  R.traverse(o => { if (!(o.isMesh || o.isPoints || o.isSprite) || !o.material) return; const arr = Array.isArray(o.material) ? o.material : [o.material];
+    if (arr.every(x => x.__mutClone || magicMats.has(x))) return;
+    if (o.isMesh) try { mutPin(o, inv, seen); } catch (e) { console.warn("mut pin", e); }
+    if (!o.userData.mutOrig) o.userData.mutOrig = o.material;
+    const side = eyes.get(o), eyeHex = side == null ? null : vis.x === "odd" ? (side ? (vis.l === 4 ? "#ff4d6d" : "#ffc23a") : "#4fb3ff") : "#ff4d6d";
+    const out = arr.map(x => { if (x.__mutClone || magicMats.has(x)) return x; if (eyeHex) return mutEyeMat(x, eyeHex); const lt = !!o.userData.mutLite, key = lt ? "o" + x.uuid : x; if (!map.has(key)) map.set(key, mutCloneMat(x, U, lt)); return map.get(key); });
+    o.material = Array.isArray(o.material) ? out : out[0]; }); }
+
+/* ---------- my creature, my baby, other players ---------- */
+function mutTick() { try { MUT_T.value = T; MUT_NIGHT.value = night.k || 0;
+  const mine = mutOf(player.look), mgMine = !!(window.__MG && window.__MG.MG && window.__MG.MG.list && window.__MG.MG.list.length);
+  if (fox) mutApply(fox, mine, { magicEyes: mgMine, recheck: (mutTick.n = (mutTick.n || 0) + 1) % 30 === 0 });
+  const b = player.baby; if (babyApi && b && !b.egg) mutApply(babyApi, mutClean(b.mut), { magicEyes: !!(b.magic && b.magic.length) });
+  if (typeof MP !== "undefined" && MP.others) MP.others.forEach(o => { if (o && o.api) mutApply(o.api, mutClean(o.st && o.st.mu), { magicEyes: !!(o.st && Array.isArray(o.st.mg) && o.st.mg.length) }); });
+} catch (e) { if (!mutTick.warned) { mutTick.warned = true; console.warn("mutations", e); } } }
+if (typeof MP !== "undefined" && MP.stateHooks) MP.stateHooks.push(st => { const m = started && mutOf(player.look); if (m) st.mu = [m.l, m.x, m.s]; });
+
+/* ---------- rolling ---------- */
+let mutPending = null;   /* a baby hatched in another player's nest: its mutations, until its slot is loaded */
+if (typeof begin === "function") { const _b = begin; begin = function (fresh) { let had = true; try { had = !!localStorage.getItem(SAVE_KEY); } catch (e) {} _b(fresh);
+  try { player.look = player.look && typeof player.look === "object" ? player.look : { c: 0, p: 0 };
+    if (mutPending) { if (!mutOf(player.look)) player.look.m = mutPending; mutPending = null; save(); }
+    else if (fresh && !had && player.look.m === undefined) { player.look.m = mutRoll([], false) || 0; save(); } } catch (e) { console.warn("mutation roll", e); } }; }   /* only a brand-new creature rolls: never one you already had, not even when it restarts as a baby */
+if (typeof layEgg === "function") { const _le = layEgg; layEgg = function () { const before = player.baby; _le(); const b = player.baby; if (b && b !== before && b.egg && b.mut === undefined) { b.mut = mutRoll([mutOf(player.look)], true) || 0; save(); } }; }
+if (typeof famRollBaby === "function") { const _fr = famRollBaby; famRollBaby = function (kind, parents) { const r = _fr(kind, parents);
+  try { const mom = mutFamMom; mutFamMom = null; const m = mutRoll([mom], true); r.look = Object.assign({}, r.look); if (m) r.look.m = m; mutPending = m; } catch (e) {} return r; }; }
+let mutFamMom = null;
+if (typeof MP_HANDLERS !== "undefined" && MP_HANDLERS.na) { const _na = MP_HANDLERS.na; MP_HANDLERS.na = (peer, d, st) => { mutFamMom = mutClean(st && st.mu); mutPending = null; return _na(peer, d, st); }; }
+
+/* ---------- stat bonuses ---------- */
+if (typeof updatePlayer === "function") { const _up = updatePlayer; updatePlayer = function (dt) {
+  const m = started && mutOf(player.look); if (!m || !m.s.length) return _up.apply(this, arguments);
+  const S = PST[player.stage], w0 = S.walk, r0 = S.run, B = CR().bite, b0 = B ? B.slice() : null, day = night.k < 0.5;
+  const sp = (m.s.includes("swift") ? 1.1 : 1) * (m.s.includes("moon") && !day ? 1.07 : 1); if (sp !== 1) { if (typeof w0 === "number") S.walk = w0 * sp; if (typeof r0 === "number") S.run = r0 * sp; }
+  const jaw = B && m.s.includes("jaw") && !B.__mutUp; if (jaw) { for (let i = 0; i < B.length; i++) B[i] = b0[i] * 1.1; B.__mutUp = true; }
+  const f0 = player.food, wa0 = player.water, st0 = player.stam, br0 = player.breath, hp0 = player.hp;
+  try { return _up.apply(this, arguments); } finally {
+    S.walk = w0; S.run = r0; if (jaw) { for (let i = 0; i < B.length; i++) B[i] = b0[i]; delete B.__mutUp; }
+    if (!player.dead) {
+      if (m.s.includes("stomach")) { if (player.food < f0) player.food += (f0 - player.food) * 0.25; if (player.water < wa0) player.water += (wa0 - player.water) * 0.25; }
+      if (m.s.includes("lungs")) { if (player.stam < st0) player.stam += (st0 - player.stam) * 0.13; if (player.breath < br0) player.breath += (br0 - player.breath) * 0.3; }
+      const sun = m.s.includes("sun") && day && player.inside == null; if (sun && player.stam > st0) player.stam = Math.min(100, player.stam + (player.stam - st0) * 0.3);
+      const heal = (m.s.includes("healer") ? 0.35 : 0) + (sun ? 0.3 : 0); if (heal && player.hp > hp0) player.hp = Math.min(maxHp(), player.hp + (player.hp - hp0) * heal);
+      if (m.s.includes("giant") && fox) fox.root.scale.multiplyScalar(1.06); } } }; }
+if (typeof hurt === "function") { const _h = hurt; hurt = function (d, from) { const m = started && mutOf(player.look);
+  if (m && typeof d === "number") { if (m.s.includes("hide")) d *= 0.9; if (m.s.includes("giant")) d /= 1.1; } return _h.call(this, d, from); }; }
+if (typeof bite === "function") { const _bt = bite; bite = function () { const m = started && mutOf(player.look), B = CR().bite; if (!m || !m.s.includes("jaw") || !B || B.__mutUp) return _bt.apply(this, arguments);
+  const b0 = B.slice(); for (let i = 0; i < B.length; i++) B[i] = b0[i] * 1.1; B.__mutUp = true; try { return _bt.apply(this, arguments); } finally { for (let i = 0; i < B.length; i++) B[i] = b0[i]; delete B.__mutUp; } }; }
+if (typeof updateSky === "function") { const _us = updateSky; updateSky = function () { const m = started && mutOf(player.look), nv = NIGHT_VISION[KIND];
+  const add = m ? (m.s.includes("owl") ? 25 : 0) + (m.s.includes("moon") ? 15 : 0) : 0; if (add && typeof nv === "number") NIGHT_VISION[KIND] = Math.min(100, nv + add);
+  try { return _us.apply(this, arguments); } finally { if (add && typeof nv === "number") NIGHT_VISION[KIND] = nv; mutTick(); } }; }
+else setInterval(mutTick, 100);
+/* status bar chips (green = benefit) */
+if (self.WB_STATUS) Object.keys(MUT_STAT).forEach(id => { const S = MUT_STAT[id]; self.WB_STATUS.add({ id: "mut-" + id, icon: S.icon, name: S.name, good: true, desc: "Mutation: " + S.desc,
+  when: () => started && !player.dead && mutHas(id) ? (id === "sun" ? { name: night.k < 0.5 ? "Sunkissed" : "Sunkissed (waits for day)" } : id === "moon" ? { name: night.k > 0.5 ? "Moonborn" : "Moonborn (waits for night)" } : true) : false }); });
+
+/* ---------- slot list: mutation names under each creature ---------- */
+if (typeof showSlots === "function") { const _ss = showSlots; showSlots = function () { _ss.apply(this, arguments); try { const rows = document.querySelectorAll("#slots .slot");
+  rows.forEach((el, n) => { const d = readSlot(n), nm = d && mutNames(d.look && d.look.m); if (!nm || !nm.length) return; const ss = el.querySelector(".ss"); if (ss && !ss.querySelector(".mutTxt")) { const s = document.createElement("span"); s.className = "mutTxt"; s.style.color = "#ffd76a"; s.textContent = " · ✦ " + nm.join(", "); ss.append(s); } }); } catch (e) {} }; }
+
+/* ---------- trades, Market stalls, auctions, Wanted posts: the mutation rides inside the look ---------- */
+const mutAddTo = (it, m) => { if (it && it.t === "c" && it.d) { it.d.l = Object.assign({ c: 0, p: 0 }, it.d.l); const c = mutClean(m); if (c) it.d.l.m = c; else delete it.d.l.m; } return it; };
+if (typeof trGiveFromChoice === "function") { const _f = trGiveFromChoice; trGiveFromChoice = function (v) { const r = _f(v); try { if (r && r.t === "c") { const d = readSlot(r.slot); mutAddTo(r, d && d.look && d.look.m); } } catch (e) {} return r; }; }
+if (typeof trTheirs === "function") { const _f = trTheirs; trTheirs = function () { const r = _f(); try { if (r && r.give && r.give.t === "c") { const p = MP.room.peers().find(q => q.peer === TR.with), g = p && p.presence && p.presence.tr && p.presence.tr.g; mutAddTo(r.give, g && g.d && g.d.l && g.d.l.m); } } catch (e) {} return r; }; }
+if (typeof mkFromSlot === "function") { const _f = mkFromSlot; mkFromSlot = function (n) { const r = _f(n); try { if (r) { const d = readSlot(n); mutAddTo(r, d && d.look && d.look.m); } } catch (e) {} return r; }; }
+if (typeof mkCleanItem === "function") { const _f = mkCleanItem; mkCleanItem = function (g) { const r = _f(g); try { if (r && r.t === "c") mutAddTo(r, g && g.d && g.d.l && g.d.l.m); } catch (e) {} return r; }; }
+if (typeof mkSuggest === "function") { const _f = mkSuggest; mkSuggest = function (item, mine) { const v = _f(item, mine); try { if (item && item.t === "c" && item.d) { const add = mutValue(item.d.l && item.d.l.m); if (add) return mkRound(v + add); } } catch (e) {} return v; }; }
+if (typeof mkDesc === "function") { const _f = mkDesc; mkDesc = function (it) { const t = _f(it); try { const nm = it && it.t === "c" && it.d && mutNames(it.d.l && it.d.l.m); if (nm && nm.length) return t + " · Mutations: " + nm.join(", "); } catch (e) {} return t; }; }
+if (typeof mkStatLines === "function") { const _f = mkStatLines; mkStatLines = function (it) { const rows = _f(it); try { if (it && it.t === "c" && Array.isArray(rows)) { const nm = mutNames(it.d.l && it.d.l.m); rows.push(["Mutations", nm.length ? nm.join(", ") : "None"]); } } catch (e) {} return rows; }; }
+window.__MUT = { MUT_LOOK, MUT_EXTRA, MUT_STAT, mutRoll, mutClean, mutApply, mutValue, mutNames, mutTick, run: (name, ...a) => ({ begin, layEgg, hurt, showSlots, updatePlayer, mkSuggest: typeof mkSuggest === "function" ? mkSuggest : null, mkDesc: typeof mkDesc === "function" ? mkDesc : null, mkStatLines: typeof mkStatLines === "function" ? mkStatLines : null, mkFromSlot: typeof mkFromSlot === "function" ? mkFromSlot : null, mkCleanItem: typeof mkCleanItem === "function" ? mkCleanItem : null })[name](...a) };
 
 })();
 </script>
