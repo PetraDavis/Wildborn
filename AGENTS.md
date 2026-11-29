@@ -55,7 +55,7 @@ More detail: `server/README.md`.
 ## Persona creatures (Petra, 2026-11-29)
 
 - Fyraetia is Petra's own persona: a one-of-a-kind creature. Only the admin page can gift her ("Gift Fyraetia" next to a player), and only one account can have her at a time ("Take back" frees her).
-- She arrives as an Adult with worldroot + phantom magic at the Eternal godhood stage (`PERSONAS.fyraetia` in `server/server.js`: `stage: 2`, `god: 5`).
+- She arrives as an Adult with worldroot + phantom magic. She is the only full halfling: Eternal on the god path AND Eclipsed on the Unlit (demon) path (`PERSONAS.fyraetia` in `server/server.js`: `stage: 2`, `god: 5`, `unlit: 5`, `path: "god"`). Normal halflings cap their second path at step 2.
 - The gift waits on the server (`gifts` table) until that player signs in; the game puts her in an empty creature slot and claims the gift, so it arrives once.
 - The server hides a persona creature from everyone else's view unless the account owns it (`PERSONAS` and `cleanPatch` in `server/server.js`), and shows the persona's name ("Fyraetia") on the name tag while the owner plays her.
 - In the game, persona creatures (`WB_PERSONA_KINDS` in `mp.js`) can never be traded, sold, auctioned or hatched from a friend's nest.
@@ -64,7 +64,7 @@ More detail: `server/README.md`.
 
 - Rooms mimic the Claude room API: each player has a "presence" object, merged per field. Trades, market sales, Wanted posts and auctions all work by players' games reading each other's presence. There is no server-side game logic.
 - Anything that moves coins or creatures between players must be safe if a player leaves halfway: hold the payment first, and give it back if the other side never answers.
-- Save slots are in `localStorage` (`slotKey(n)`, plus `-magic` and `-god` keys). When a creature moves between players, write or remove all three keys.
+- Save slots are in `localStorage` (`slotKey(n)`, plus `-magic`, `-god` and `-unlit` keys). When a creature moves between players, write or remove all four keys. The Unlit path is saved like godhood: slot field `unlit = { step, quest }`, and `path` ("god" or "unlit") says which path came first. Market items carry it as `ud` and `pa`.
 
 ## Mutations (Petra, 2026-11-29)
 

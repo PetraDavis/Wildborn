@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS gifts (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMAR
 CREATE INDEX IF NOT EXISTS gifts_user ON gifts (user_id);`;
 /* PERSONA creatures (Petra 2026-11-29): one-of-a-kind creatures only the admin can gift. The game builds the creature from this description;
    the server makes sure nobody else can show up as one (see cleanPatch) and shows the persona's own name on the name tag. */
-const PERSONAS = { fyraetia: { name: "Fyraetia", stage: 2, magic: ["worldroot", "phantom"], god: 5 } };
+const PERSONAS = { fyraetia: { name: "Fyraetia", stage: 2, magic: ["worldroot", "phantom"], god: 5, unlit: 5, path: "god" } };
 const q = {
   userByName: n => one("SELECT * FROM users WHERE name = $1", [n]), userById: id => one("SELECT * FROM users WHERE id = $1", [id]),
   setPw: (salt, hash, id) => run("UPDATE users SET salt = $1, hash = $2 WHERE id = $3", [salt, hash, id]), seen: (t, id) => run("UPDATE users SET last_seen = $1 WHERE id = $2", [t, id]),
