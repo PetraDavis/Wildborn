@@ -47436,7 +47436,8 @@ const MG_TEST = /[?&](magic|test)/.test(location.search) || window.__MGTEST;
 const mR = () => Math.random();
 
 /* ---------------- who can have magic ---------------- */
-const NEVER = new Set(["byvei", "uqisa", "vrikuu", "qyxovluu", "yuibic", "lykuu", "lumil", "ifidaki", "bhakel", "vaygiu", "ylixilb", "ypyci", "fipug", "lunyx", "ofisuvu"]);
+const NEVER = new Set(["byvei", "uqisa", "vrikuu", "qyxovluu", "yuibic", "lykuu", "lumil", "ifidaki", "bhakel", "vaygiu", "ylixilb", "ypyci", "fipug", "lunyx", "ofisuvu",
+  "lohibu", "shivae", "qivyriv"]);   /* the 3 first-join starters never have magic (Petra 2026-11-29) */
 /* affinity = a higher chance for some types. Petra 2026-11-28: strengths 5x / 4x / 3x / 1.5x, and some creatures have two (3x each).
    (Claude's proposal, waiting for Petra's OK.) */
 const AFFINITY = {   /* Petra 2026-11-28 (final trimmed list): at most 2 per creature; Bright Ones have them too */
@@ -47451,7 +47452,10 @@ const AFFINITY = {   /* Petra 2026-11-28 (final trimmed list): at most 2 per cre
   /* creatures still in development (looked up by kind OR by display name) */
   waviria: { water: 5 }, stomiril: { air: 3, water: 3 },   /* Stomiril = the storm dragon */
   /* greenhouse shop creatures (keys as in shop-src/shop.js; Petra 2026-11-28) */
-  petirretti: { nature: 4, spirit: 3 }, whale: { astral: 4, air: 2 }, serpent: { stone: 4 }, swan: { light: 4 } };
+  petirretti: { nature: 4, spirit: 3 }, waire: { astral: 4, air: 2 }, opati: { stone: 4 }, aruswa: { light: 4 },   /* Waire = Sky Whale, Opati = Opal Serpent, Aruswa = Aurora Swan */
+  whale: { astral: 4, air: 2 }, serpent: { stone: 4 }, swan: { light: 4 },
+  /* holiday gift creatures (Petra 2026-11-29) */
+  lovijou: { nature: 4 }, prismi: { light: 4 }, haura: { light: 4 }, silituro: { fire: 4, light: 2 }, fiwori: { fire: 4 }, tinsia: { water: 4 }, motante: { spirit: 4 }, frosimi: { air: 4 } };   /* old shop working keys, kept in case the game still uses them */
 /* rules by kind or by the creature's name (lower case). A creature not listed anywhere can have full magic with no affinity. */
 const kname = k => (CREATURES[k] && CREATURES[k].name || "").toLowerCase();
 const affOf = k => AFFINITY[k] || AFFINITY[kname(k)] || null;
@@ -47682,7 +47686,8 @@ function rollBaby(kind, mom) { if (!eligible(kind)) return [];
 
 /* Petra 2026-11-28: a third group of creatures that can only ever get WEAK magic. A rolled real magic turns into that type's weak magic
    (Rune has no weak magic, so it becomes none). */
-const WEAK_ONLY = new Set(["pib", "aphivi", "solv", "yxae", "ember", "gyura", "yfiku", "viluv"]);   /* + Viluv (Petra 2026-11-28) */   /* Petra 2026-11-28: Pibujwed, Aphivi, Vibofi, Yxae, Kjbi, Gyura, Yfiku */
+const WEAK_ONLY = new Set(["pib", "aphivi", "solv", "yxae", "ember", "gyura", "yfiku", "viluv",
+  "fahuli", "zinxygu", "ulysiqa", "fylibae", "frosimi", "fiwori"]);   /* + Petra 2026-11-29 */   /* + Viluv (Petra 2026-11-28) */   /* Petra 2026-11-28: Pibujwed, Aphivi, Vibofi, Yxae, Kjbi, Gyura, Yfiku */
 const isWeakOnly = kind => WEAK_ONLY.has(kind) || WEAK_ONLY.has(kname(kind));
 function weakify(kind, list) { if (!(WEAK_ONLY.has(kind) || WEAK_ONLY.has(kname(kind))) || !Array.isArray(list)) return list; const out = []; list.forEach(id => { const m = MAGIC[id]; if (!m) return; const w = m.tier === "weak" ? id : TYPES[m.type].weak; if (w && !out.includes(w)) out.push(w); }); return out; }
 { const rb = rollBirth, rt = rollTeen, rby = rollBaby, inh = self.WB_MAGIC_INHERIT; rollBirth = k => weakify(k, rb(k)); rollTeen = k => weakify(k, rt(k)); rollBaby = (k, mom) => weakify(k, rby(k, mom));
@@ -48454,7 +48459,7 @@ const mo = new MutationObserver(() => { const d = document.getElementById("pickD
 /* Petra 2026-11-28: the creature page must NOT say which creatures can have magic, so this line is switched off */ if (false) try { mo.observe(document.getElementById("start"), { childList: true, subtree: true }); } catch (e) {}
 
 /* ================= preview test panel (?magic) ================= */
-window.__MG = { findEyes, _mp: () => (typeof MP !== "undefined" ? MP : null), _mh: () => (typeof MP_HANDLERS !== "undefined" ? MP_HANDLERS : null), _runes: () => ({ MYRUNES, REMOTE_RUNES }), snap(px, py, pz, lx, ly, lz) { camera.position.set(px, py, pz); camera.lookAt(lx, ly, lz); renderer.render(scene, camera); }, MG, MAGIC, SP, TYPES, rollBirth, rollTeen, rollBaby, cast, castSpec, _revive: () => reviveSpirit(), affinity: k => AFFINITY[k] || AFFINITY[String((CREATURES[k] || {}).name || '').toLowerCase()] || null, findEyes, applyEyes, refreshEyes, BUFF, get bodyH() { return bodyH; }, get statusFx() { return { stun: stunT, dots: MYDOTS, heal: healOver }; }, set(list) { MG.list = list.filter(m => MAGIC[m]); MG.cd = {}; mgSave(); hudSig = ""; refreshEyes(); }, sim(kind, n = 10000) { const c = { none: 0 }; for (let i = 0; i < n; i++) { let l = rollBirth(kind); if (!l.length) l = rollTeen(kind); if (!l.length) c.none++; l.forEach(m => c[m] = (c[m] || 0) + 1); } return c; } };
+window.__MG = { _mp: () => (typeof MP !== "undefined" ? MP : null), _mh: () => (typeof MP_HANDLERS !== "undefined" ? MP_HANDLERS : null), _runes: () => ({ MYRUNES, REMOTE_RUNES }), snap(px, py, pz, lx, ly, lz) { camera.position.set(px, py, pz); camera.lookAt(lx, ly, lz); renderer.render(scene, camera); }, MG, MAGIC, SP, TYPES, rollBirth, rollTeen, rollBaby, cast, castSpec, _revive: () => reviveSpirit(), affinity: k => AFFINITY[k] || AFFINITY[String((CREATURES[k] || {}).name || '').toLowerCase()] || null, findEyes, applyEyes, refreshEyes, BUFF, get bodyH() { return bodyH; }, get statusFx() { return { stun: stunT, dots: MYDOTS, heal: healOver }; }, set(list) { MG.list = list.filter(m => MAGIC[m]); MG.cd = {}; mgSave(); hudSig = ""; refreshEyes(); }, sim(kind, n = 10000) { const c = { none: 0 }; for (let i = 0; i < n; i++) { let l = rollBirth(kind); if (!l.length) l = rollTeen(kind); if (!l.length) c.none++; l.forEach(m => c[m] = (c[m] || 0) + 1); } return c; } };
 if (MG_TEST) { const p = document.createElement("div"); p.id = "mgPanel"; p.className = "plate";
   p.style.cssText = "position:fixed;right:16px;top:150px;z-index:60;padding:10px 12px;width:230px;font-size:12.5px;display:flex;flex-direction:column;gap:6px;max-height:calc(100% - 330px);overflow:auto";
   const opts = Object.values(TYPES).map(T => { const ids = [T.weak, T.plain, ...T.special, T.strong].filter(Boolean); return '<optgroup label="' + T.name + '">' + ids.map(id => '<option value="' + id + '">' + MAGIC[id].name + (MAGIC[id].tier === "weak" ? " (weak)" : MAGIC[id].tier === "strong" ? " (strongest)" : MAGIC[id].tier === "special" ? " (special)" : "") + "</option>").join("") + "</optgroup>"; }).join("");
