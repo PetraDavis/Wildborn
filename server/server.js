@@ -44,6 +44,7 @@ ALTER TABLE invites ADD COLUMN IF NOT EXISTS owner INTEGER;
 CREATE INDEX IF NOT EXISTS invites_owner ON invites (owner);
 CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS persona TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS old_name TEXT;
 CREATE TABLE IF NOT EXISTS gifts (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT NOT NULL, created BIGINT, claimed BIGINT);
 CREATE INDEX IF NOT EXISTS gifts_user ON gifts (user_id);`;
 /* PERSONA creatures (Petra 2026-11-29): one-of-a-kind creatures only the admin can gift. The game builds the creature from this description;
@@ -104,6 +105,10 @@ function toRoom(room, m, except) { const r = rooms.get(room); if (!r) return; co
 const eKind = e => Array.isArray(e) && typeof e[0] === "string" ? e[0] : "";
 /* someone who wasn't gifted a persona can't show up as one: the creature is left out of what others see */
 const notMine = (c, k) => !!PERSONAS[k] && c.persona !== k;
+/* persona usernames (Petra 2026-11-29: "only the owner of the creature can have their username as Fyraetia"): nobody can sign up as a persona or a lookalike
+   (fyraetia, fyra3tia, fyraetia_, xfyraetiax ...). Only the admin page can give the persona's owner that username ("Use name Fyraetia"). */
+const personaFold = n => String(n || "").toLowerCase().replace(/[0@4]/g, m => m === "0" ? "o" : "a").replace(/[1!|l]/g, "i").replace(/3/g, "e").replace(/5/g, "s").replace(/7/g, "t").replace(/[^a-z]/g, "").replace(/(.)\1+/g, "$1").replace(/y/g, "i");
+const personaOfName = n => { const f = personaFold(n); return Object.keys(PERSONAS).find(k => f.includes(personaFold(k))) || ""; };
 function cleanPatch(c, patch, mine) { const out = {};
   for (const k of Object.keys(patch || {}).slice(0, 40)) { if (!/^[A-Za-z0-9_]{1,12}$/.test(k)) continue; let v = patch[k];
     if (v === null || v === undefined) { out[k] = null; continue; }
@@ -132,6 +137,7 @@ function presence(c, room, patch) { const mine = c.rooms.get(room); if (!mine) r
   for (const k in p) { if (p[k] === null) delete mine[k]; else mine[k] = p[k]; }
   if (JSON.stringify(mine).length > LIMITS.presence) { for (const k in p) delete mine[k]; return send(c, { t: "err", room, err: "too_big" }); }
   toRoom(room, { t: "pu", room, peer: c.peer, patch: p }, c); }
+function renameOnline(uid, name) { for (const c of conns) if (c.uid === uid) { c.name = name; send(c, { t: "auth", ok: true, name, persona: c.persona, re: "rename" }); } }
 function dropUser(uid, why) { for (const c of conns) if (c.uid === uid) { send(c, { t: "auth", ok: false, err: why }); signOut(c); } }
 function signOut(c) { for (const room of [...c.rooms.keys()]) leave(c, room); c.uid = 0; c.name = ""; }
 
@@ -154,7 +160,7 @@ async function onAuth(c, m) { if (m.tab) c.tab = m.tab; c.req = m.t; const fail 
   const name = String(m.name || "").trim().toLowerCase(), pw = String(m.pw || "");
   if (m.t === "login") { const u = await q.userByName(name); if (!u || !checkPw(u, pw)) return fail("wrong"); if (u.banned) return fail("banned"); return signedIn(c, u, await newSession(u.id)); }
   if (m.t === "signup") {
-    if (!LIMITS.nameRe.test(name)) return fail("bad_name"); if (mpFilter(name) !== name || mpPersonal(name)) return fail("rude_name");
+    if (!LIMITS.nameRe.test(name)) return fail("bad_name"); if (mpFilter(name) !== name || mpPersonal(name)) return fail("rude_name"); if (personaOfName(name)) return fail("reserved_name");
     if (pw.length < 6 || pw.length > 64) return fail("short_pw"); if (await q.userByName(name)) return fail("name_taken");
     const code = normCode(m.code), only = inviteOnly();
     try { const salt = crypto.randomBytes(16).toString("hex"), hash = hashPw(pw, salt);
@@ -189,7 +195,10 @@ async function adminDo(a, b) { const u = b.name ? await q.userByName(String(b.na
       const holder = await one("SELECT name FROM users WHERE persona = $1 AND id <> $2", [k, u.id]); if (holder) return { err: PERSONAS[k].name + " already belongs to " + holder.name + ". Take it back first." };
       await run("UPDATE users SET persona = $1 WHERE id = $2", [k, u.id]); await run("INSERT INTO gifts (user_id, kind, created) VALUES ($1, $2, $3)", [u.id, k, now()]);
       for (const o of conns) if (o.uid === u.id) { o.persona = k; send(o, { t: "giftnew" }); } return { ok: true }; }
-    case "ungift": { if (!u) return { err: "no such player" }; await run("UPDATE users SET persona = NULL WHERE id = $1", [u.id]); await run("DELETE FROM gifts WHERE user_id = $1 AND claimed IS NULL", [u.id]);
+    case "persona-name": { if (!u) return { err: "no such player" }; const k = u.persona; if (!PERSONAS[k]) return { err: "this player doesn't have a persona creature" };
+      const nn = k.toLowerCase(); if (u.name === nn) return { ok: true }; const other = await q.userByName(nn); if (other) return { err: "another account is already called " + nn };
+      await run("UPDATE users SET old_name = COALESCE(old_name, name), name = $1 WHERE id = $2", [nn, u.id]); renameOnline(u.id, nn); return { ok: true, name: nn }; }
+    case "ungift": { if (u && personaOfName(u.name) && u.old_name && !(await q.userByName(u.old_name))) { await run("UPDATE users SET name = old_name, old_name = NULL WHERE id = $1", [u.id]); renameOnline(u.id, u.old_name); } if (!u) return { err: "no such player" }; await run("UPDATE users SET persona = NULL WHERE id = $1", [u.id]); await run("DELETE FROM gifts WHERE user_id = $1 AND claimed IS NULL", [u.id]);
       for (const o of conns) if (o.uid === u.id) o.persona = ""; return { ok: true }; }
     case "kick-all": for (const c of conns) c.ws.close(4000, "restart"); return { ok: true };
   } return { err: "unknown action" }; }
