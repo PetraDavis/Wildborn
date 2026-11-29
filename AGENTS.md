@@ -52,11 +52,27 @@ More detail: `server/README.md`.
 - `server/filter.js` is **generated** from the chat filter in `mpchat.js`, so the game and the server block the same words. Regenerate it when the filter changes; don't edit it by hand.
 - The server checks what players send: it forces names to the account's username, filters chat and room titles, rate-limits, and caps room sizes. Keep those checks when changing the protocol.
 
+## Persona creatures (Petra, 2026-11-29)
+
+- Fyraetia is Petra's own persona: a one-of-a-kind creature. Only the admin page can gift her ("Gift Fyraetia" next to a player), and only one account can have her at a time ("Take back" frees her).
+- She arrives as an Adult with worldroot + phantom magic at the Eternal godhood stage (`PERSONAS.fyraetia` in `server/server.js`: `stage: 2`, `god: 5`).
+- The gift waits on the server (`gifts` table) until that player signs in; the game puts her in an empty creature slot and claims the gift, so it arrives once.
+- The server hides a persona creature from everyone else's view unless the account owns it (`PERSONAS` and `cleanPatch` in `server/server.js`), and shows the persona's name ("Fyraetia") on the name tag while the owner plays her.
+- In the game, persona creatures (`WB_PERSONA_KINDS` in `mp.js`) can never be traded, sold, auctioned or hatched from a friend's nest.
+
 ## Multiplayer design notes
 
 - Rooms mimic the Claude room API: each player has a "presence" object, merged per field. Trades, market sales, Wanted posts and auctions all work by players' games reading each other's presence. There is no server-side game logic.
 - Anything that moves coins or creatures between players must be safe if a player leaves halfway: hold the payment first, and give it back if the other side never answers.
 - Save slots are in `localStorage` (`slotKey(n)`, plus `-magic` and `-god` keys). When a creature moves between players, write or remove all three keys.
+
+## Mutations (Petra, 2026-11-29)
+
+- Source piece `mutations.js`, built in right after `status.js`. A creature's mutations live in its look: `look.m = { l, x, s }` (`l` = colour look 0-9, `x` = extra `"pie"`/`"odd"`/`""`, `s` = up to 3 stat ids). Because it rides inside the look, saves, trades, Market stalls, auctions and Wanted posts carry it with no new storage key.
+- Only brand-new hatches and babies roll. Creatures that already existed never get a roll. No wild or herd mutations, and no hatch popup.
+- Look mutations change only looks. Stat mutations (Swift, Giant, Sunkissed, Moonborn ...) never change looks; they show as green chips in the status bar. Every stat roll has the same odds (Petra: no escalating odds). Sunkissed and Moonborn never go together.
+- Patterns are pinned to the creature's rest pose (vertex attribute `aMP`, or `aR0-3` on instanced parts) so they don't slide when it moves. Busy instanced parts (more than 4 attributes, like Lumivuu's fur) use each copy's own spot instead, because extra attributes pass the GPU's 16-attribute limit.
+- When adding a creature, check every kind still compiles with a mutation on (build it, `__MUT.mutApply(api, {l:6, x:"odd", s:[]})`, render, look for shader errors).
 
 ## Keeping this file up to date
 

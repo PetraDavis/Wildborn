@@ -42,12 +42,18 @@ CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, user_id INTEGER NOT
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
 ALTER TABLE invites ADD COLUMN IF NOT EXISTS owner INTEGER;
 CREATE INDEX IF NOT EXISTS invites_owner ON invites (owner);
-CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT);`;
+CREATE TABLE IF NOT EXISTS config (k TEXT PRIMARY KEY, v TEXT);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS persona TEXT;
+CREATE TABLE IF NOT EXISTS gifts (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT NOT NULL, created BIGINT, claimed BIGINT);
+CREATE INDEX IF NOT EXISTS gifts_user ON gifts (user_id);`;
+/* PERSONA creatures (Petra 2026-11-29): one-of-a-kind creatures only the admin can gift. The game builds the creature from this description;
+   the server makes sure nobody else can show up as one (see cleanPatch) and shows the persona's own name on the name tag. */
+const PERSONAS = { fyraetia: { name: "Fyraetia", stage: 2, magic: ["worldroot", "phantom"], god: 5 } };
 const q = {
   userByName: n => one("SELECT * FROM users WHERE name = $1", [n]), userById: id => one("SELECT * FROM users WHERE id = $1", [id]),
   setPw: (salt, hash, id) => run("UPDATE users SET salt = $1, hash = $2 WHERE id = $3", [salt, hash, id]), seen: (t, id) => run("UPDATE users SET last_seen = $1 WHERE id = $2", [t, id]),
   ban: (b, id) => run("UPDATE users SET banned = $1 WHERE id = $2", [b, id]), delUser: id => run("DELETE FROM users WHERE id = $1", [id]),
-  users: () => all("SELECT id, name, invite, created, last_seen, banned FROM users ORDER BY created"),
+  users: () => all("SELECT id, name, invite, created, last_seen, banned, persona FROM users ORDER BY created"),
   invite: c => one("SELECT * FROM invites WHERE code = $1", [c]), addInvite: (c, note, t) => run("INSERT INTO invites (code, note, created) VALUES ($1, $2, $3)", [c, note, t]),
   delInvite: c => run("DELETE FROM invites WHERE code = $1 AND used_by IS NULL", [c]), invites: () => all("SELECT * FROM invites ORDER BY created"),
   session: t => one("SELECT * FROM sessions WHERE token = $1", [t]), addSession: (t, uid, a, b) => run("INSERT INTO sessions (token, user_id, created, last) VALUES ($1, $2, $3, $4)", [t, uid, a, b]),
@@ -95,12 +101,18 @@ const roomName = r => String(r || "").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 4
 function send(c, m) { if (c.ws.readyState === 1) c.ws.send(JSON.stringify(m)); }
 function toRoom(room, m, except) { const r = rooms.get(room); if (!r) return; const s = JSON.stringify(m); for (const c of r.values()) if (c !== except && c.ws.readyState === 1) c.ws.send(s); }
 /* clean a presence patch: the server decides your name, filters chat, and keeps fields small */
+const eKind = e => Array.isArray(e) && typeof e[0] === "string" ? e[0] : "";
+/* someone who wasn't gifted a persona can't show up as one: the creature is left out of what others see */
+const notMine = (c, k) => !!PERSONAS[k] && c.persona !== k;
 function cleanPatch(c, patch) { const out = {};
   for (const k of Object.keys(patch || {}).slice(0, 40)) { if (!/^[A-Za-z0-9_]{1,12}$/.test(k)) continue; let v = patch[k];
     if (v === null || v === undefined) { out[k] = null; continue; }
     if (k === "n" || k === "mn") v = c.name;                                   /* nobody can pretend to be someone else */
     if (k === "c" && Array.isArray(v)) v = v.slice(-3).filter(Array.isArray).map(e => { const t = String(e[1] || ""); const keep = mpPersonal(t) ? "" : mpFilter(t); return e.length > 2 ? [e[0], keep, e[2]] : [e[0], keep]; }).filter(e => e[1]);
     if (k === "t" && typeof v === "string") v = mpFilter(mpClean(v, 32));       /* public room titles */
+    if (k === "E" && notMine(c, eKind(v))) v = null;
+    if (k === "cm" && Array.isArray(v)) v = v.filter(e => !(Array.isArray(e) && notMine(c, eKind(e[1]))));
+    if (v === null) { out[k] = null; continue; }
     const s = JSON.stringify(v); if (s === undefined || s.length > LIMITS.field) continue; out[k] = JSON.parse(s); }
   return out; }
 function join(c, room) { room = roomName(room); if (!room) return; if (c.rooms.has(room)) { leave(c, room); }
@@ -111,7 +123,10 @@ function join(c, room) { room = roomName(room); if (!room) return; if (c.rooms.h
   send(c, { t: "peers", room, me: c.peer, list: [...r.values()].filter(o => o !== c).map(o => [o.peer, o.rooms.get(room) || {}]) });
   toRoom(room, { t: "pj", room, peer: c.peer, presence: {} }, c); }
 function leave(c, room) { if (!c.rooms.has(room)) return; c.rooms.delete(room); const r = rooms.get(room); if (r) { r.delete(c.peer); if (!r.size) rooms.delete(room); } toRoom(room, { t: "pl", room, peer: c.peer }); }
-function presence(c, room, patch) { const mine = c.rooms.get(room); if (!mine) return; const p = cleanPatch(c, patch); if (!Object.keys(p).length) return;
+function presence(c, room, patch) { const mine = c.rooms.get(room); if (!mine) return; const p = cleanPatch(c, patch);
+  /* playing as your persona: the name tag shows the persona's name instead of the username */
+  if ("n" in p || "E" in p) { const P = PERSONAS[c.persona], want = P && eKind("E" in p ? p.E : mine.E) === c.persona ? P.name : c.name; if (mine.n !== want) p.n = want; }
+  if (!Object.keys(p).length) return;
   for (const k in p) { if (p[k] === null) delete mine[k]; else mine[k] = p[k]; }
   if (JSON.stringify(mine).length > LIMITS.presence) { for (const k in p) delete mine[k]; return send(c, { t: "err", room, err: "too_big" }); }
   toRoom(room, { t: "pu", room, peer: c.peer, patch: p }, c); }
@@ -119,15 +134,20 @@ function dropUser(uid, why) { for (const c of conns) if (c.uid === uid) { send(c
 function signOut(c) { for (const room of [...c.rooms.keys()]) leave(c, room); c.uid = 0; c.name = ""; }
 
 /* ---------- accounts ---------- */
-function signedIn(c, u, token) { signOut(c); c.uid = u.id; c.name = u.name;
+function signedIn(c, u, token) { signOut(c); c.uid = u.id; c.name = u.name; c.persona = u.persona || "";
   /* the same browser tab keeps the same player id after a dropped connection, so friends don't see a "new" player */
   const tab = String(c.tab || "").replace(/[^a-z0-9]/gi, "").slice(0, 8) || crypto.randomBytes(3).toString("hex"); c.peer = "u" + u.id + "_" + tab;
-  for (const o of conns) if (o !== c && o.peer === c.peer) { signOut(o); o.ws.close(4001, "replaced"); } q.seen(now(), u.id).catch(() => {}); send(c, { t: "auth", ok: true, name: u.name, token, re: c.req }); }
+  for (const o of conns) if (o !== c && o.peer === c.peer) { signOut(o); o.ws.close(4001, "replaced"); } q.seen(now(), u.id).catch(() => {}); send(c, { t: "auth", ok: true, name: u.name, token, re: c.req, persona: c.persona || undefined }); }
 async function onAuth(c, m) { if (m.tab) c.tab = m.tab; c.req = m.t; const fail = err => send(c, { t: "auth", ok: false, err, for: m.t, re: m.t });
   if (m.t === "logout") { if (m.token) await q.delSession(tokenHash(m.token)); signOut(c); return send(c, { t: "auth", ok: false, err: "", re: "logout" }); }
   if (m.t === "resume") { const s = await q.session(tokenHash(m.token)); const u = s && await q.userById(s.user_id); if (!u) return fail("signed_out"); if (u.banned) return fail("banned"); await q.touchSession(now(), tokenHash(m.token)); return signedIn(c, u, m.token); }
   if (m.t === "myinvites") { if (!c.uid) return fail("signed_out"); const rows = await all("SELECT i.code, u.name FROM invites i LEFT JOIN users u ON u.id = i.used_by WHERE i.owner = $1 ORDER BY i.created, i.code", [c.uid]);
     return send(c, { t: "invites", list: rows.map(r => [showCode(r.code), r.name || ""]) }); }
+  /* gifts from the admin: the game asks for them after signing in, puts each one in an empty slot, then claims it */
+  if (m.t === "mygifts") { if (!c.uid) return fail("signed_out"); const rows = await all("SELECT id, kind FROM gifts WHERE user_id = $1 AND claimed IS NULL ORDER BY id", [c.uid]);
+    return send(c, { t: "gifts", list: rows.filter(r => PERSONAS[r.kind]).map(r => ({ id: r.id, kind: r.kind, ...PERSONAS[r.kind] })) }); }
+  if (m.t === "claimgift") { if (!c.uid) return fail("signed_out"); const n = await run("UPDATE gifts SET claimed = $1 WHERE id = $2 AND user_id = $3 AND claimed IS NULL", [now(), +m.id | 0, c.uid]);
+    return send(c, { t: "giftclaimed", id: +m.id | 0, ok: n > 0 }); }
   if (tooMany(c.ip)) return fail("slow_down");
   const name = String(m.name || "").trim().toLowerCase(), pw = String(m.pw || "");
   if (m.t === "login") { const u = await q.userByName(name); if (!u || !checkPw(u, pw)) return fail("wrong"); if (u.banned) return fail("banned"); return signedIn(c, u, await newSession(u.id)); }
@@ -151,7 +171,8 @@ async function summary() { const online = new Set([...conns].filter(c => c.uid).
   const us = await q.users(), invs = await q.invites(), names = new Map(us.map(u => [u.id, u.name]));
   return { inviteOnly: inviteOnly(), online: online.size, sentMB: Math.round(sentBytes() / 1e5) / 10, sentBytes: sentBytes(), since: SENT.since,
     rooms: [...rooms.entries()].map(([k, r]) => ({ room: k, players: [...r.values()].map(c => c.name) })),
-    users: us.map(u => ({ name: u.name, created: u.created, lastSeen: u.last_seen, banned: !!u.banned, online: online.has(u.id), invite: u.invite ? showCode(u.invite) : "" })),
+    personas: Object.keys(PERSONAS).map(k => ({ kind: k, name: PERSONAS[k].name })),
+    users: us.map(u => ({ name: u.name, persona: u.persona ? (PERSONAS[u.persona] || {}).name || u.persona : "", created: u.created, lastSeen: u.last_seen, banned: !!u.banned, online: online.has(u.id), invite: u.invite ? showCode(u.invite) : "" })),
     gameUrl: GAME_URL, invites: invs.map(i => ({ code: showCode(i.code), note: i.note, owner: i.owner ? names.get(i.owner) || "" : "", created: i.created, usedBy: i.used_by ? names.get(i.used_by) || "(deleted account)" : "" })) }; }
 async function adminDo(a, b) { const u = b.name ? await q.userByName(String(b.name).toLowerCase()) : null;
   switch (a) {
@@ -162,6 +183,12 @@ async function adminDo(a, b) { const u = b.name ? await q.userByName(String(b.na
     case "unban": if (!u) return { err: "no such player" }; await q.ban(0, u.id); return { ok: true };
     case "reset-password": { if (!u) return { err: "no such player" }; const pw = Array.from(crypto.randomBytes(8), x => CODE_ABC[x % CODE_ABC.length]).join("").toLowerCase(); const salt = crypto.randomBytes(16).toString("hex"); await q.setPw(salt, hashPw(pw, salt), u.id); await q.delSessionsOf(u.id); dropUser(u.id, "signed_out"); return { tempPassword: pw }; }
     case "delete-account": if (!u) return { err: "no such player" }; dropUser(u.id, "signed_out"); await q.delSessionsOf(u.id); await q.delUser(u.id); return { ok: true };
+    case "gift": { if (!u) return { err: "no such player" }; const k = String(b.kind || ""); if (!PERSONAS[k]) return { err: "no such creature" };
+      const holder = await one("SELECT name FROM users WHERE persona = $1 AND id <> $2", [k, u.id]); if (holder) return { err: PERSONAS[k].name + " already belongs to " + holder.name + ". Take it back first." };
+      await run("UPDATE users SET persona = $1 WHERE id = $2", [k, u.id]); await run("INSERT INTO gifts (user_id, kind, created) VALUES ($1, $2, $3)", [u.id, k, now()]);
+      for (const o of conns) if (o.uid === u.id) { o.persona = k; send(o, { t: "giftnew" }); } return { ok: true }; }
+    case "ungift": { if (!u) return { err: "no such player" }; await run("UPDATE users SET persona = NULL WHERE id = $1", [u.id]); await run("DELETE FROM gifts WHERE user_id = $1 AND claimed IS NULL", [u.id]);
+      for (const o of conns) if (o.uid === u.id) o.persona = ""; return { ok: true }; }
     case "kick-all": for (const c of conns) c.ws.close(4000, "restart"); return { ok: true };
   } return { err: "unknown action" }; }
 const ADMIN_HTML = fs.readFileSync(path.join(__dirname, "admin.html"));
@@ -197,7 +224,7 @@ wss.on("connection", (ws, req) => {
   ws.on("message", buf => { const t = now(); if (t - c.t > 1000) { c.t = t; c.n = 0; } if (++c.n > LIMITS.msgsPerSec) return;   /* too fast: drop */
     let m; try { m = JSON.parse(buf); } catch (e) { return; } if (!m || typeof m !== "object") return;
     try {
-      if (["signup", "login", "resume", "logout", "chpw", "myinvites"].includes(m.t)) return void onAuth(c, m).catch(e => { console.error("auth", e.message); send(c, { t: "auth", ok: false, err: "error", for: m.t, re: m.t }); });
+      if (["signup", "login", "resume", "logout", "chpw", "myinvites", "mygifts", "claimgift"].includes(m.t)) return void onAuth(c, m).catch(e => { console.error("auth", e.message); send(c, { t: "auth", ok: false, err: "error", for: m.t, re: m.t }); });
       if (!c.uid) return send(c, { t: "auth", ok: false, err: "signed_out" });
       if (m.t === "p") return presence(c, roomName(m.room), m.patch);
       if (m.t === "join") return join(c, m.room);
