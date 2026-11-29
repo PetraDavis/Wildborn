@@ -104,12 +104,14 @@ function toRoom(room, m, except) { const r = rooms.get(room); if (!r) return; co
 const eKind = e => Array.isArray(e) && typeof e[0] === "string" ? e[0] : "";
 /* someone who wasn't gifted a persona can't show up as one: the creature is left out of what others see */
 const notMine = (c, k) => !!PERSONAS[k] && c.persona !== k;
-function cleanPatch(c, patch) { const out = {};
+function cleanPatch(c, patch, mine) { const out = {};
   for (const k of Object.keys(patch || {}).slice(0, 40)) { if (!/^[A-Za-z0-9_]{1,12}$/.test(k)) continue; let v = patch[k];
     if (v === null || v === undefined) { out[k] = null; continue; }
     if (k === "n" || k === "mn") v = c.name;                                   /* nobody can pretend to be someone else */
     if (k === "c" && Array.isArray(v)) v = v.slice(-3).filter(Array.isArray).map(e => { const t = String(e[1] || ""); const keep = mpPersonal(t) ? "" : mpFilter(t); return e.length > 2 ? [e[0], keep, e[2]] : [e[0], keep]; }).filter(e => e[1]);
     if (k === "t" && typeof v === "string") v = mpFilter(mpClean(v, 32));       /* public room titles */
+    if (k === "tt") { v = typeof v === "string" ? mpFilter(mpClean(v, 64)) : null;   /* godhood / Unlit / halfling title under the name tag */
+      if (v && /eternal/i.test(v) && /eclipsed/i.test(v) && !(PERSONAS[c.persona] && eKind("E" in patch ? patch.E : (mine || {}).E) === c.persona)) v = null; }   /* both secret steps: only a persona creature (Fyraetia) */
     if (k === "E" && notMine(c, eKind(v))) v = null;
     if (k === "cm" && Array.isArray(v)) v = v.filter(e => !(Array.isArray(e) && notMine(c, eKind(e[1]))));
     if (v === null) { out[k] = null; continue; }
@@ -123,7 +125,7 @@ function join(c, room) { room = roomName(room); if (!room) return; if (c.rooms.h
   send(c, { t: "peers", room, me: c.peer, list: [...r.values()].filter(o => o !== c).map(o => [o.peer, o.rooms.get(room) || {}]) });
   toRoom(room, { t: "pj", room, peer: c.peer, presence: {} }, c); }
 function leave(c, room) { if (!c.rooms.has(room)) return; c.rooms.delete(room); const r = rooms.get(room); if (r) { r.delete(c.peer); if (!r.size) rooms.delete(room); } toRoom(room, { t: "pl", room, peer: c.peer }); }
-function presence(c, room, patch) { const mine = c.rooms.get(room); if (!mine) return; const p = cleanPatch(c, patch);
+function presence(c, room, patch) { const mine = c.rooms.get(room); if (!mine) return; const p = cleanPatch(c, patch, mine);
   /* playing as your persona: the name tag shows the persona's name instead of the username */
   if ("n" in p || "E" in p) { const P = PERSONAS[c.persona], want = P && eKind("E" in p ? p.E : mine.E) === c.persona ? P.name : c.name; if (mine.n !== want) p.n = want; }
   if (!Object.keys(p).length) return;

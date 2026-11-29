@@ -66,6 +66,13 @@ More detail: `server/README.md`.
 - Anything that moves coins or creatures between players must be safe if a player leaves halfway: hold the payment first, and give it back if the other side never answers.
 - Save slots are in `localStorage` (`slotKey(n)`, plus `-magic`, `-god` and `-unlit` keys). When a creature moves between players, write or remove all four keys. The Unlit path is saved like godhood: slot field `unlit = { step, quest }`, and `path` ("god" or "unlit") says which path came first. Market items carry it as `ud` and `pa`.
 
+## Titles (Petra, 2026-11-29)
+
+- A player's godhood / Unlit / halfling title shows as a gold line under their name tag for other players (presence field `tt`).
+- The game's path code provides the title through `self.WB_TITLE()` (a short string, `""` when there is none). `mp.js` only sends it while the player's switch is on.
+- The switch ("Show my title to other players") is in the Play together panel and saved on that computer (`wildborn-title-show`). It is on by default, except for persona creatures (Fyraetia, `wildborn-title-show-persona`): her title is a secret, so it stays hidden until her owner turns it on.
+- The server filters titles like chat (max 64 letters) and drops any title naming both Eternal and Eclipsed unless the player is showing their own persona creature.
+
 ## Mutations (Petra, 2026-11-29)
 
 - Source piece `mutations.js`, built in right after `status.js`. A creature's mutations live in its look: `look.m = { l, x, s }` (`l` = colour look 0-9, `x` = extra `"pie"`/`"odd"`/`""`, `s` = up to 3 stat ids). Because it rides inside the look, saves, trades, Market stalls, auctions and Wanted posts carry it with no new storage key.
