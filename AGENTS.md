@@ -52,6 +52,14 @@ More detail: `server/README.md`.
 - `server/filter.js` is **generated** from the chat filter in `mpchat.js`, so the game and the server block the same words. Regenerate it when the filter changes; don't edit it by hand.
 - The server checks what players send: it forces names to the account's username, filters chat and room titles, rate-limits, and caps room sizes. Keep those checks when changing the protocol.
 
+## Persona creatures (Petra, 2026-11-29)
+
+- Fyraetia is Petra's own persona: a one-of-a-kind creature. Only the admin page can gift her ("Gift Fyraetia" next to a player), and only one account can have her at a time ("Take back" frees her).
+- She arrives as an Adult with worldroot + phantom magic at the Eternal godhood stage (`PERSONAS.fyraetia` in `server/server.js`: `stage: 2`, `god: 5`).
+- The gift waits on the server (`gifts` table) until that player signs in; the game puts her in an empty creature slot and claims the gift, so it arrives once.
+- The server hides a persona creature from everyone else's view unless the account owns it (`PERSONAS` and `cleanPatch` in `server/server.js`), and shows the persona's name ("Fyraetia") on the name tag while the owner plays her.
+- In the game, persona creatures (`WB_PERSONA_KINDS` in `mp.js`) can never be traded, sold, auctioned or hatched from a friend's nest.
+
 ## Multiplayer design notes
 
 - Rooms mimic the Claude room API: each player has a "presence" object, merged per field. Trades, market sales, Wanted posts and auctions all work by players' games reading each other's presence. There is no server-side game logic.
