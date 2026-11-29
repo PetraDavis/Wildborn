@@ -58,6 +58,14 @@ More detail: `server/README.md`.
 - Anything that moves coins or creatures between players must be safe if a player leaves halfway: hold the payment first, and give it back if the other side never answers.
 - Save slots are in `localStorage` (`slotKey(n)`, plus `-magic` and `-god` keys). When a creature moves between players, write or remove all three keys.
 
+## Mutations (Petra, 2026-11-29)
+
+- Source piece `mutations.js`, built in right after `status.js`. A creature's mutations live in its look: `look.m = { l, x, s }` (`l` = colour look 0-9, `x` = extra `"pie"`/`"odd"`/`""`, `s` = up to 3 stat ids). Because it rides inside the look, saves, trades, Market stalls, auctions and Wanted posts carry it with no new storage key.
+- Only brand-new hatches and babies roll. Creatures that already existed never get a roll. No wild or herd mutations, and no hatch popup.
+- Look mutations change only looks. Stat mutations (Swift, Giant, Sunkissed, Moonborn ...) never change looks; they show as green chips in the status bar. Every stat roll has the same odds (Petra: no escalating odds). Sunkissed and Moonborn never go together.
+- Patterns are pinned to the creature's rest pose (vertex attribute `aMP`, or `aR0-3` on instanced parts) so they don't slide when it moves. Busy instanced parts (more than 4 attributes, like Lumivuu's fur) use each copy's own spot instead, because extra attributes pass the GPU's 16-attribute limit.
+- When adding a creature, check every kind still compiles with a mutation on (build it, `__MUT.mutApply(api, {l:6, x:"odd", s:[]})`, render, look for shader errors).
+
 ## Keeping this file up to date
 
 When you learn something a future agent would otherwise have to ask Petra again (a new rule, a deploy step, a gotcha), add it here in the same pull request, or suggest the addition to Petra.
