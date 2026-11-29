@@ -55,7 +55,7 @@ More detail: `server/README.md`.
 ## Persona creatures (Petra, 2026-11-29)
 
 - Fyraetia is Petra's own persona: a one-of-a-kind creature. Only the admin page can gift her ("Gift Fyraetia" next to a player), and only one account can have her at a time ("Take back" frees her).
-- She arrives as an Adult with worldroot + phantom magic. She is the only full halfling: Eternal on the god path AND Eclipsed on the Unlit (demon) path (`PERSONAS.fyraetia` in `server/server.js`: `stage: 2`, `god: 5`, `unlit: 5`, `path: "god"`). Normal halflings cap their second path at step 2.
+- She arrives as an Adult with worldroot + phantom magic. She is the only full halfling: Eternal on the god path AND Eclipsed on the Unlit (demon) path (`PERSONAS.fyraetia` in `server/server.js`: `stage: 2`, `god: 5`, `unlit: 5`, `path: "god"`). Normal halflings can reach step 4 on both paths, but never have both secret steps (Eternal and Eclipsed) together; only Fyraetia does.
 - The gift waits on the server (`gifts` table) until that player signs in; the game puts her in an empty creature slot and claims the gift, so it arrives once.
 - The server hides a persona creature from everyone else's view unless the account owns it (`PERSONAS` and `cleanPatch` in `server/server.js`), and shows the persona's name ("Fyraetia") on the name tag while the owner plays her.
 - In the game, persona creatures (`WB_PERSONA_KINDS` in `mp.js`) can never be traded, sold, auctioned or hatched from a friend's nest.
