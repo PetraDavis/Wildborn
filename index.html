@@ -40194,6 +40194,385 @@ function buildPetDog(sex) {
   root.userData.update(0.016); return root;
 }
 
+/* ---- fairy-src/fairy.js ---- */
+/* PETIRRETTI - flower fairy species (Petra 2026-11-28); Petra's own persona is FYRAETIA: a cute little flower fairy with no legs. A human-shaped head with two beady
+   black eyes, wearing a FLOWER HAT, a slim green STEM for a body, thin leaf arms, a DRESS MADE OF FLOWER PETALS that bells out and hides
+   where legs would be, long petal arms she glides on, and a tail with a poison barb. It floats and bobs. Built standing about 2 units tall, facing +x.
+   Petra: petal arms (glider, like the Vibofi), a bit darker than pastel purple + pastel green, Medium, a mouth, no hair, a tiny VERY poisonous tail barb. She is Petra's own persona in the game and a shopkeeper. */
+function buildFlowerFairy(sex, variant) {
+  const FY = variant !== "species";   /* Petra: FYRAETIA (default) is unique - PERIWINKLE + glowing orb; every other PETIRRETTI ('species') is PURPLE with long pollen STAMENS on the hat instead of the orb (swapped v225, swapped BACK v226) */
+  const M = sex === "m", root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  const SS = (a, b, x) => { const u = Math.max(0, Math.min(1, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+  const L = h => new THREE.Color(h).convertSRGBToLinear(), Vv = THREE.Vector3;
+  const mesh = (g, m) => { const o = new THREE.Mesh(g, m); o.castShadow = true; o.receiveShadow = true; return o; };
+  /* Petra: PERIWINKLE petals (was a bit darker than pastel purple), with pastel GREEN */
+  const cPetal = L(FY ? "#9ea8f6" : "#a184cf"), cTip = L(FY ? "#6a74d6" : "#7552ad"), cWhite = L(FY ? "#bcc4f8" : "#ddd0f0"), cStem = L("#a3d79a"), cStemD = L("#78b871"), cSkin = L("#f8e2d2"), cGold = L("#ffd24a");
+  /* Petra: petals SLIGHTLY SEE-THROUGH and GLOWING - soft translucent petals that glow in their own colours (brighter toward the edges) */
+  const petM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, side: THREE.DoubleSide, transparent: true, opacity: 0.42, depthWrite: false });   /* Petra: MORE see-through (twice) */
+  /* Petra: each petal has a GLOWING OUTLINE (bright, more solid rim along both edges and round the rounded tip), the middle is clearer */
+  petM.onBeforeCompile = sh => { sh.vertexShader = "varying vec2 vPetUv;\n" + sh.vertexShader.replace("#include <begin_vertex>", "#include <begin_vertex>\n vPetUv = uv;");
+    sh.fragmentShader = "varying vec2 vPetUv;\n" + sh.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\n float pe = max(smoothstep(0.31, 0.48, abs(vPetUv.x - 0.5)), smoothstep(0.13, 0.015, vPetUv.y)); diffuseColor.a = mix(diffuseColor.a, 0.95, pe); diffuseColor.a = mix(diffuseColor.a, 0.92, smoothstep(0.72, 0.97, vPetUv.y));")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n { float fr = 1.0 - abs(dot(normalize(normal), normalize(vViewPosition))); totalEmissiveRadiance += diffuseColor.rgb * (0.12 + 0.22 * fr * fr) + mix(diffuseColor.rgb, vec3(1.0), 0.35) * pe * 1.5; }"); };
+  petM.customProgramCacheKey = () => "petalGlow4";   /* Petra: every petal ATTACHED at its base - the base is solid, only the outer part is see-through */
+  /* Petra v220: her arms must SHOW through the sleeves - the sleeve petals get their own, much clearer material (thin glowing outline,
+     barely-there middle, no solid base) so her forearms and tiny hands are visible inside */
+  const sleeveM = petM.clone(); sleeveM.opacity = 0.14;
+  sleeveM.onBeforeCompile = sh => { petM.onBeforeCompile(sh); sh.fragmentShader = sh.fragmentShader.replace("diffuseColor.a = mix(diffuseColor.a, 0.95, pe); diffuseColor.a = mix(diffuseColor.a, 0.92, smoothstep(0.72, 0.97, vPetUv.y));", "diffuseColor.a = mix(diffuseColor.a, 0.55, pe); diffuseColor.a = mix(diffuseColor.a, 0.3, smoothstep(0.85, 0.99, vPetUv.y));"); };
+  sleeveM.customProgramCacheKey = () => "sleeveGlow1";
+  const hatPetM = petM.clone(); hatPetM.opacity = 0.62; hatPetM.onBeforeCompile = petM.onBeforeCompile; hatPetM.customProgramCacheKey = petM.customProgramCacheKey;   /* Petra: hat petals less see-through */
+  const stemM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
+  const skinM = new THREE.MeshStandardMaterial({ color: L("#a9da9f"), roughness: 0.55 });   /* Petra: green head */
+  const eyeM = new THREE.MeshPhysicalMaterial({ color: L("#050506"), roughness: 0.05, clearcoat: 1, clearcoatRoughness: 0.05 });
+  const hiM = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const wingM = new THREE.MeshPhysicalMaterial({ color: L("#fde8f3"), emissive: L("#ffd6ea"), emissiveIntensity: 0.25, roughness: 0.1, clearcoat: 1, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false });
+  const paint = (g, f) => { const P = g.attributes.position, c = []; for (let i = 0; i < P.count; i++) { const k = f(P.getX(i), P.getY(i), P.getZ(i), i); c.push(k.r, k.g, k.b); } g.setAttribute("color", new THREE.Float32BufferAttribute(c, 3)); return g; };
+  /* one petal: grows from its base along -y, rounded tip, cupped across its width, flaring outward (+z) toward the tip */
+  /* Petra: ROUNDED petal ends (not pointy): width rises from the base, stays full, then closes in a round arc over the last part */
+  const roundTip = (v, rz) => Math.pow(Math.sin(Math.PI * Math.min(0.5, 0.06 + v * 1.1)), 0.7) * (v > 1 - rz ? Math.sqrt(Math.max(0, 1 - Math.pow((v - (1 - rz)) / rz, 2))) : 1);
+  let STRAIGHT = false;   /* Petra v213: skirt petals are STRAIGHT strips - parallel straight sides, only the very tip rounded */
+  const petal = (len, wid, cup, flare, c0, c1, tipK = 0.55, base = null, baseK = 0.38) => { const g = new THREE.PlaneGeometry(1, 1, 8, 16), P = g.attributes.position, col = [], rz = Math.min(0.45, 0.55 * wid / len);
+    for (let i = 0; i < P.count; i++) { const u = P.getX(i) + 0.5, v = 0.5 - P.getY(i), w = STRAIGHT ? (v > 1 - rz ? Math.sqrt(Math.max(0, 1 - Math.pow((v - (1 - rz)) / rz, 2))) : 1) : roundTip(v, rz) * (1 - 0.2 * v), s = u - 0.5;
+      P.setXYZ(i, s * wid * w, -len * v, -cup * wid * (0.25 - s * s) * 2 * w + flare * len * v * v); const k = c0.clone().lerp(c1, SS(1 - tipK, 1, v)); if (base) { k.lerp(cWhite, Math.pow(Math.abs(Math.sin(s * w * 22 + v * 2)), 30) * SS(0.15, 0.5, v) * 0.4); k.lerp(base, 1 - SS(0.0, baseK, v)); }   /* Petra: fine pale VEINS on the skirt petals, like her arms */ col.push(k.r, k.g, k.b); }
+    g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals(); return g; };
+  /* tapered tube along points, coloured */
+  const tube = (pts, r0, r1, c0, c1) => { const cv = new THREE.CatmullRomCurve3(pts), g = new THREE.TubeGeometry(cv, 24, 1, 12, false), P = g.attributes.position;
+    for (let i = 0; i < P.count; i++) { const seg = Math.floor(i / 13) / 24, c = cv.getPoint(seg), r = r0 + (r1 - r0) * seg; P.setXYZ(i, c.x + (P.getX(i) - c.x) * r, c.y + (P.getY(i) - c.y) * r, c.z + (P.getZ(i) - c.z) * r); }
+    g.computeVertexNormals(); return paint(g, (x, y, z, i) => c0.clone().lerp(c1, Math.floor(i / 13) / 24)); };
+
+  /* STEM BODY: a slim green stem from the waist up to the neck, a little curved */
+  const WY = 0.86, NY = 1.32;
+  body.add(mesh(tube([new Vv(0, WY - 0.06, 0), new Vv(0.015, 1.0, 0), new Vv(0.0, 1.15, 0), new Vv(0.01, NY, 0)], 0.075, 0.042, cStemD, cStem), stemM));
+  /* Petra: no leaf ruff at the neck */
+
+  /* HEAD (Petra: "significantly smaller and more animal shaped"): a round animal skull, a little wider than tall, with a short soft
+     MUZZLE growing out of the front (like a fawn or a kitten), a tiny nose on the tip and the smile under it. The whole head is shrunk to
+     about 60% of the first draft. */
+  const HS = 0.42, HR = 0.27, HY = 1.32 + HR * HS * 0.8, hg = new THREE.SphereGeometry(HR, 48, 34), HP = hg.attributes.position, MZ = new Vv(0.86, -0.42, 0).normalize();
+  /* HEAD REBUILT CLEAN (Petra 2026-11-28: "the head is so misshapen"): ONE smooth shape function instead of many stacked tweaks.
+     Small, green, animal-like: a slim egg-shaped skull, narrower than it is tall (less wide from the front AND the side), a soft
+     heart-shaped face (widest at the cheeks just under the eyes, slimming to a small chin), a short flat snout with a gentle nose
+     ridge, front-facing eyes in shallow sockets with a soft brow. No nose, no mouth, no blush. */
+  const EYE_DIR = sd => new Vv(0.42, 0.22, sd * 0.88).normalize();   /* Petra: eyes on the SIDES of the head */
+  /* Petra: "start from an OVAL" - the head is a plain smooth oval (taller than wide, a little longer front-to-back than side-to-side),
+     tilted slightly forward like a face, with only shallow eye sockets added */
+  const OV = new Vv(0.8, 0.85, 0.7)   /* Petra: less tall */, TILT = 0.25;
+  const shape = d => { let k = 1; [-1, 1].forEach(sd => { const e = EYE_DIR(sd), ea = Math.acos(Math.max(-1, Math.min(1, d.dot(e)))); k += -0.04 * Math.exp(-Math.pow(ea / 0.19, 2)); });
+    const v = new Vv(d.x * OV.x, d.y * OV.y, d.z * OV.z).multiplyScalar(HR * k); return v.applyAxisAngle(new Vv(0, 0, 1), -TILT); };
+  for (let i = 0; i < HP.count; i++) { const v = shape(new Vv(HP.getX(i), HP.getY(i), HP.getZ(i)).normalize()); HP.setXYZ(i, v.x, v.y, v.z); }
+  hg.computeVertexNormals(); const head = new THREE.Group(); head.position.set(0.04, HY, 0); head.scale.setScalar(HS); body.add(head); head.add(mesh(hg, skinM));
+  let neckMesh = null;
+  /* Petra: head properly ATTACHED: the stem swells into a soft neck that runs up into the underside of the skull (no lollipop joint) */
+  { const pts = []; for (let i = 0; i <= 14; i++) { const t = i / 14; pts.push(new THREE.Vector2(0.043 + 0.04 * Math.pow(SS(0.4, 1, t), 1.6), 1.2 + 0.24 * t)); }   /* Petra: neck BLENDS into the head - it flares out smoothly into the underside of the skull */   /* slim neck that runs up into the underside of the oval head */
+    const ng = new THREE.LatheGeometry(pts, 28); ng.translate(0.012, 0, 0); for (let i = 0, P = ng.attributes.position; i < P.count; i++) P.setX(i, P.getX(i) + 0.07 * SS(1.26, 1.44, P.getY(i))); ng.computeVertexNormals(); neckMesh = mesh(ng, skinM); body.add(neckMesh); }
+  let MT = new Vv(-9, 0, 0); for (let i = 0; i < HP.count; i++) if (HP.getX(i) > MT.x) MT.set(HP.getX(i), HP.getY(i), HP.getZ(i));   /* muzzle tip = the front-most point */
+  const surfAt = (y) => { let best = null, bd = 9; for (let i = 0; i < HP.count; i++) { if (Math.abs(HP.getZ(i)) > 0.01) continue; const d = Math.abs(HP.getY(i) - y) - HP.getX(i) * 0.01; if (HP.getX(i) > 0 && d < bd) { bd = d; best = new Vv(HP.getX(i), HP.getY(i), 0); } } return best; };
+  /* two BEADY BLACK EYES with a tiny white glint, set on the sides of the skull above the muzzle */
+  const eyes = [];
+  [-1, 1].forEach(sd => { const e = new THREE.Group(), b = mesh(new THREE.SphereGeometry(0.05, 20, 14), eyeM), h = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), hiM), h2 = new THREE.Mesh(new THREE.SphereGeometry(0.006, 6, 5), hiM);
+    const n = EYE_DIR(sd); e.position.copy(shape(n)).multiplyScalar(0.93); e.lookAt(e.position.clone().add(n).add(head.position)); e.lookAt(new Vv(0, 0, 0)); e.rotateY(Math.PI);
+    b.scale.set(1, 1.1, 0.75); h.position.set(0.017, 0.022, 0.03); h2.position.set(-0.015, -0.016, 0.034); e.add(b, h, h2);
+    /* Petra v207: lashes removed for now; SHARP EYELINER instead - a dark line hugging the top of each eye, thin at the inner corner,
+       thicker toward the outer corner and ending in a sharp flicked WING pointing up and out */
+    { const ox = -sd, A = 0.047, B = 0.052, sh = new THREE.Shape(), N = 18, th0 = Math.PI + 0.22, th1 = -0.12, inn = [], out = [];
+      for (let q = 0; q <= N; q++) { const th = th0 + (th1 - th0) * q / N, w = 0.004 + 0.014 * Math.pow(q / N, 1.3); inn.push([Math.cos(th) * A, Math.sin(th) * B]); out.push([Math.cos(th) * (A + w), Math.sin(th) * (B + w) + w * 0.25]); }
+      sh.moveTo(inn[0][0] * ox, inn[0][1]); inn.forEach(([x, y]) => sh.lineTo(x * ox, y)); sh.lineTo(0.1 * ox, 0.042);   /* the wing tip */
+      for (let q = N; q >= 0; q--) sh.lineTo(out[q][0] * ox, out[q][1]);
+      const ln = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: L("#120c18"), side: THREE.DoubleSide })); ln.position.z = 0.012; e.add(ln); }
+    /* two glints = brighter, more awake eyes */ head.add(e); eyes.push(e); });
+  /* Petra: no nose and no smile - just a thin MOUTH LINE along the underside of the snout, running back toward the cheeks */
+  { const onHead = d => { d = d.clone().normalize(); let best = null, bd = -9; for (let i = 0; i < HP.count; i++) { const v = new Vv(HP.getX(i), HP.getY(i), HP.getZ(i)), dd = v.clone().normalize().dot(d); if (dd > bd) { bd = dd; best = v; } } return best.multiplyScalar(1.015); };
+    const pts = [[0.7, -0.44, -0.36], [0.78, -0.5, -0.22], [0.82, -0.54, -0.1], [0.84, -0.55, 0], [0.82, -0.54, 0.1], [0.78, -0.5, 0.22], [0.7, -0.44, 0.36]].map(a => onHead(new Vv(...a)));
+    const MOUTH = true;   /* Petra: mouth line back (on the oval head) */   /* Petra: mouth line removed for now (set true to bring it back) */
+    const cv = new THREE.CatmullRomCurve3(pts), mg = new THREE.TubeGeometry(cv, 40, 0.007, 6, false); if (MOUTH) head.add(new THREE.Mesh(mg, new THREE.MeshStandardMaterial({ color: L("#3e5a3a"), roughness: 0.7 }))); }
+  /* Petra: no blush */
+
+  /* FLOWER HAT: a big upside-down blossom sitting on the head - an inner ring of white petals and an outer ring of pink petals curling
+     out and down like a bell, a golden flower centre on top and a little stem curl */
+  const hat = new THREE.Group(); hat.position.set(-0.01, 0.245, 0); hat.scale.setScalar(0.6 / HS); head.add(hat);   /* Petra: smaller head but the hat keeps its size */
+  let HAT_TILT = 0.42; hat.rotation.z = HAT_TILT; const HAT_FIT = 1.15, HAT_SINK = 0.2,   /* Petra: hat really ON the head, not floating */ HAT_DX = -0.04, HAT_TILT2 = 0.32;   /* Petra: hat TILTED BACK so the long petals sweep behind and the face is clear */
+  const ring = (n, len, wid, tilt, c0, c1, off, cup, flare, y) => { for (let k = 0; k < n; k++) { const a = (k + off) / n * Math.PI * 2, g = new THREE.Group(), m = mesh(petal(len, wid, cup, flare, c0, c1), hatPetM);
+      g.position.y = y; g.rotation.y = a; m.rotation.x = -tilt; m.rotation.y = (k % 2 ? 0.08 : -0.08); g.add(m); hat.add(g); } };
+  /* petals that HUG the top of the head like a cap and flare out at their tips (built on a sphere just bigger than the skull) */
+  const cap = (n, th0, th1, wid, rk, flare, c0, c1, off, faceTrim = 0) => { for (let k = 0; k < n; k++) { const a0 = (k + off) / n * Math.PI * 2, t1 = th1 - faceTrim * Math.pow(Math.max(0, Math.cos(a0)), 1.5),   /* petals over the face are shorter so they never cover the eyes */ g = new THREE.PlaneGeometry(1, 1, 8, 14), P = g.attributes.position, col = [];
+      for (let i = 0; i < P.count; i++) { const u = P.getX(i) + 0.5, v = 0.5 - P.getY(i), w = roundTip(v, 0.3), th = th0 + (t1 - th0) * v, ph = a0 + (u - 0.5) * wid * w,
+          rr = HR * rk * (1 + flare * v * v * v) + 0.012 * (0.25 - (u - 0.5) * (u - 0.5)) * 4;
+        P.setXYZ(i, Math.sin(th) * Math.cos(ph) * rr * 0.95, Math.cos(th) * rr * 1.08 - 0.255, Math.sin(th) * Math.sin(ph) * rr * 0.92); const kk = c0.clone().lerp(c1, SS(0.35, 1, v)); col.push(kk.r, kk.g, kk.b); }
+      g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals(); hat.add(mesh(g, hatPetM)); } };
+  cap(7, 0.05, 1.6, 0.85, 1.1, 0.85, cPetal, cTip, 0.5);   /* even petals all round (Petra: no ruffled short ones); the hat is tilted back instead */   /* Petra: LONGER hat petals */   /* outer pink petals over the crown, flaring out round the head like a bell */
+  cap(6, 0.03, 1.05, 0.95, 1.14, 0.22, cWhite, cPetal, 0.5);   /* inner white petals on top */
+  { const cg = new THREE.SphereGeometry(0.07, 18, 12); cg.scale(1, 0.55, 1); const cm = mesh(cg, new THREE.MeshStandardMaterial({ color: cGold, roughness: 0.8, emissive: cGold, emissiveIntensity: 0.15 })); cm.position.y = 0.1; hat.add(cm);
+    for (let k = 0; k < 10; k++) { const a = k / 10 * Math.PI * 2, s = mesh(new THREE.SphereGeometry(0.012, 8, 6), new THREE.MeshStandardMaterial({ color: L("#ffb12a"), roughness: 0.6 })); s.position.set(Math.cos(a) * 0.05, 0.13, Math.sin(a) * 0.05); hat.add(s); }
+  }   /* Petra: no stem on the hat */
+  /* Petra: a little round GLOWING ORB on top of the hat, sitting on the golden centre; it pulses softly and lights up the hat */
+  const ORB_C = L("#fff2b0"), orbM = new THREE.MeshPhysicalMaterial({ color: ORB_C, emissive: ORB_C, emissiveIntensity: 1.4, roughness: 0.1, clearcoat: 1, transmission: 0 });
+  const orb = mesh(new THREE.SphereGeometry(0.068, 24, 18), orbM); orb.castShadow = false; orb.position.y = 0.205;   /* Petra: a bit bigger */ hat.add(orb);
+  const glowTex = (() => { const cv = document.createElement("canvas"); cv.width = cv.height = 64; const x = cv.getContext("2d"), gr = x.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, "rgba(255,255,255,1)"); gr.addColorStop(0.3, "rgba(255,255,255,0.45)"); gr.addColorStop(1, "rgba(255,255,255,0)"); x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(cv); })();
+  const halo = (() => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: ORB_C, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending })); sp.scale.setScalar(0.26); return sp; })();   /* soft glow around the orb */
+  halo.position.copy(orb.position); hat.add(halo);
+  const orbL = new THREE.PointLight(ORB_C, 0.2, 0.7, 2); orbL.position.copy(orb.position); hat.add(orbL);
+  /* Petra: only Fyraetia has the orb. Other Petirretti have long STAMENS rising from the gold centre: slim pale stalks curving
+     outward, each tipped with a golden pollen-covered anther, with a few loose pollen grains */
+  const stamens = [];
+  if (!FY) { orb.visible = false; halo.visible = false; orbL.visible = false;
+    const filM = new THREE.MeshStandardMaterial({ color: L("#eef6d8"), roughness: 0.5, emissive: L("#eef6d8"), emissiveIntensity: 0.12 }), antM = new THREE.MeshStandardMaterial({ color: L("#ffb12a"), roughness: 0.85, emissive: L("#ffb12a"), emissiveIntensity: 0.18 }), polM = new THREE.MeshStandardMaterial({ color: L("#ffd24a"), roughness: 0.9 });
+    /* Petra v224: stamens SPREAD OUT more - an inner ring of 5 that fan outward, and an outer ring of 9 that arch up and then DROOP
+       down over the hat like a fountain; stalks are her purple, deepening toward the tip, with golden pollen anthers */
+    filM.color.copy(cPetal); filM.emissive.copy(cPetal); filM.emissiveIntensity = 0.15;
+    const mk = (n, rBase, off, f) => { for (let k = 0; k < n; k++) { const a = (k + off) / n * Math.PI * 2, g = new THREE.Group(); g.position.set(Math.cos(a) * rBase, 0.12, Math.sin(a) * rBase); g.rotation.y = -a; hat.add(g);
+        const vr = ((k * 7) % 5) / 4, [cv, tip, tilt] = f(vr);
+        const tg = new THREE.TubeGeometry(cv, 24, 0.0055, 6, false); paint(tg, (x, y, z, i) => cPetal.clone().lerp(cTip, Math.min(1, Math.floor(i / 7) / 24))); g.add(mesh(tg, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, emissive: cPetal, emissiveIntensity: 0.12 })));
+        const an = mesh(new THREE.SphereGeometry(1, 12, 8), antM); an.scale.set(0.014, 0.03, 0.014); an.position.copy(tip); an.rotation.z = tilt; g.add(an);
+        for (let q = 0; q < 4; q++) { const pg = mesh(new THREE.SphereGeometry(0.0045, 6, 5), polM); pg.position.set(tip.x + 0.012 * Math.cos(q * 1.7 + k), tip.y + 0.006 * (q - 1.5), 0.012 * Math.sin(q * 1.7 + k)); g.add(pg); }
+        stamens.push({ g, ph: k * 0.9 + rBase * 40 }); } };
+    mk(5, 0.015, 0.2, vr => { const len = 0.24 + 0.05 * vr, out = 0.11 + 0.03 * vr; return [new THREE.QuadraticBezierCurve3(new Vv(0, 0, 0), new Vv(out * 0.15, len * 0.65, 0), new Vv(out, len, 0)), new Vv(out + 0.006, len + 0.012, 0), -0.75]; });
+    mk(9, 0.04, 0, vr => { const h = 0.2 + 0.04 * vr, out = 0.27 + 0.05 * vr, drop = 0.07 + 0.04 * vr;   /* rises, arches over, then hangs down */
+      return [new THREE.CubicBezierCurve3(new Vv(0, 0, 0), new Vv(0.03, h * 0.9, 0), new Vv(out * 0.75, h * 1.15, 0), new Vv(out, h - drop, 0)), new Vv(out + 0.004, h - drop - 0.022, 0), -2.6]; });
+    }
+
+  /* PETAL ARMS (Petra: "her arms are petals, sort of like the Vibofi"; she is a GLIDER): each arm is one long petal growing from the
+     shoulder, pastel green at the root fading to purple, with fine veins. At rest they hang down beside the dress like long sleeves;
+     when she glides they spread out sideways like wings. */
+  const ARM_REST = 0.46;   /* Petra: at rest the petal arms lie ON the skirt */
+  const arms = [], armM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, side: THREE.DoubleSide, emissive: L(FY ? "#a9b2f2" : "#b9a0e6"), emissiveIntensity: 0.05 });
+  const armG = (() => { const len = 0.95, wid = 0.36, g = new THREE.PlaneGeometry(1, 1, 10, 24), P = g.attributes.position, col = [];
+    for (let i = 0; i < P.count; i++) { const u = P.getX(i) + 0.5, v = 0.5 - P.getY(i), sx = u - 0.5, w = Math.pow(Math.sin(Math.PI * Math.min(1, 0.04 + v * 0.98)), 0.8) * (0.25 + 0.75 * SS(0, 0.45, v)) * (1 - 0.1 * v);   /* narrow at the shoulder, widest past the middle, round tip */
+      P.setXYZ(i, sx * wid * w, -len * v, -0.12 * wid * (0.25 - sx * sx) * 4 * w + 0.06 * Math.sin(v * 3));
+      const vein = Math.pow(Math.abs(Math.sin((sx * w) * 26 + v * 2)), 30) * SS(0.1, 0.5, v) * 0.35, k = cStem.clone().lerp(cPetal, SS(0.05, 0.5, v)).lerp(cTip, SS(0.75, 1, v)).lerp(cWhite, vein); col.push(k.r, k.g, k.b); }
+    g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals(); return g; })();
+  /* Petra 2026-11-28: arms REMOVED for now. She has SPIRIT LIGHT WINGS (Petra's pick, for her Spirit magic): each wing is a fan of
+     soft glowing ribbons of light, warm white-gold at the root, lavender in the middle, mint at the tips, fading out at the ends.
+     A big upper pair and a smaller lower pair; the ribbons ripple gently, beat to fly and spread flat to glide. */
+  const ribbonTex = (() => { const c = document.createElement("canvas"); c.width = 64; c.height = 256; const q = c.getContext("2d");
+    const v = q.createLinearGradient(0, 0, 0, 256); v.addColorStop(0, "#ffe7a0"); v.addColorStop(0.45, FY ? "#9ea8f6" : "#bb97ff"); v.addColorStop(1, "#6fe6bd"); q.fillStyle = v; q.fillRect(0, 0, 64, 256);
+    q.globalCompositeOperation = "destination-in"; const h = q.createLinearGradient(0, 0, 64, 0); h.addColorStop(0, "rgba(0,0,0,0)"); h.addColorStop(0.5, "rgba(0,0,0,1)"); h.addColorStop(1, "rgba(0,0,0,0)"); q.fillStyle = h; q.fillRect(0, 0, 64, 256);
+    const a = q.createLinearGradient(0, 0, 0, 256); a.addColorStop(0, "rgba(0,0,0,0.35)"); a.addColorStop(0.2, "rgba(0,0,0,1)"); a.addColorStop(0.7, "rgba(0,0,0,0.85)"); a.addColorStop(1, "rgba(0,0,0,0)"); q.fillStyle = a; q.fillRect(0, 0, 64, 256);
+    q.globalCompositeOperation = "lighter"; q.fillStyle = "rgba(255,250,235,0.35)"; q.fillRect(30, 10, 4, 200);   /* bright core line */
+    const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; return t; })();
+  const ribbonM = new THREE.MeshBasicMaterial({ map: ribbonTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: 0.8 });   /* normal blending so the colours show on bright days too; the glow comes from the brightness */
+  const ribbons = [], RN = 16;
+  const ribbonGeo = () => { const g = new THREE.PlaneGeometry(1, 1, 2, RN); g.userData.base = g.attributes.position.array.slice(); return g; };
+  const wingsF = [];
+  [[1.2, 1.3, 0], [1.12, 0.95, 1]].forEach(([y, sc, lower]) => [-1, 1].forEach(sd => { const g = new THREE.Group(); g.position.set(-0.06, y, sd * 0.035); g.scale.setScalar(sc); body.add(g);
+    [[-0.3, 0.84, 0.26], [0, 1.0, 0.3], [0.3, 0.88, 0.26], [0.58, 0.68, 0.2]].forEach(([fan, len, wid], k) => { const geo = ribbonGeo(), m = mesh(geo, ribbonM); m.castShadow = false; m.rotation.z = -sd * fan * 0 + fan; m.renderOrder = 5;
+      g.add(m); ribbons.push({ geo, len, wid, ph: k * 1.3 + lower * 2 + (sd > 0 ? 0 : 0.7) }); });
+    wingsF.push({ g, sd, lower }); arms.push({ g, sd }); }));
+  const moveRibbons = () => ribbons.forEach(r => { const P = r.geo.attributes.position, B = r.geo.userData.base;
+    for (let i = 0; i < P.count; i++) { const x = B[i * 3], v = 0.5 - B[i * 3 + 1], w = Math.pow(Math.sin(Math.PI * Math.min(1, 0.05 + 0.93 * v)), 0.5) * (1 - 0.25 * v);
+      P.setXYZ(i, x * r.wid * w + 0.03 * Math.sin(t * 2.3 - v * 5 + r.ph) * v, -r.len * v, 0.06 * Math.sin(t * 3.1 - v * 6 + r.ph) * v); }
+    P.needsUpdate = true; });
+  /* Petra 2026-11-28: ARMS BACK, slim green arms with real joints (shoulder -> elbow -> wrist) and TINY little hands
+     (a small palm, four tiny fingers and a thumb). They rest on the skirt, lift a little when she flies and sweep back to glide. */
+  const limbs = [], handM = new THREE.MeshStandardMaterial({ color: L("#b4e2aa"), roughness: 0.55 });
+  const seg = (len, r0, r1) => { const g = new THREE.CylinderGeometry(r1, r0, len, 12); g.translate(0, -len / 2, 0); return g; };
+  [-1, 1].forEach(sd => { const sh = new THREE.Group(); sh.position.set(0.0, 1.25, sd * 0.042); body.add(sh); sh.add(mesh(new THREE.SphereGeometry(0.027, 12, 10), skinM));
+    sh.add(mesh(seg(0.25, 0.024, 0.018), skinM)); const el = new THREE.Group(); el.position.y = -0.25;   /* Petra v222: upper arm (above the sleeve) back to 0.25 */ sh.add(el); el.add(mesh(new THREE.SphereGeometry(0.019, 10, 8), skinM));
+    el.add(mesh(seg(0.46, 0.018, 0.014), skinM)); const wr = new THREE.Group(); wr.position.y = -0.46;   /* Petra v222: the arm UNDER the sleeve is longer */ el.add(wr); wr.add(mesh(new THREE.SphereGeometry(0.015, 10, 8), handM));
+    const palm = mesh(new THREE.SphereGeometry(1, 12, 10), handM); palm.scale.set(0.022, 0.026, 0.011); palm.position.y = -0.024; wr.add(palm);
+    const fingers = []; for (let k = 0; k < 4; k++) { const f = new THREE.Group(); f.position.set(0.016 - k * 0.0105, -0.044, 0); f.rotation.z = (1.5 - k) * 0.08; wr.add(f);
+      const fm = mesh(seg(0.024, 0.0045, 0.0035), handM); f.add(fm); const tip = mesh(new THREE.SphereGeometry(0.0037, 6, 5), handM); tip.position.y = -0.024; f.add(tip); fingers.push(f); }
+    const th = new THREE.Group(); th.position.set(0.02, -0.02, 0.006 * sd); th.rotation.z = 0.9; wr.add(th); th.add(mesh(seg(0.018, 0.0045, 0.0035), handM));
+    /* Petra 2026-11-28: PETALS on the arms - a little petal puff sleeve round each shoulder and a petal cuff at each elbow and wrist,
+       all growing down along the arm and flaring out a little, green at the root fading to purple */
+    const sleeve = (grp, n, len, wid, out, y, c0, c1, off) => { for (let k = 0; k < n; k++) { const a = (k + off) / n * Math.PI * 2, pg = new THREE.Group(); pg.rotation.y = a; pg.position.y = y; grp.add(pg);
+        const pm = mesh(petal(len, wid, 0.5, 0.18, c0, c1, 0.6, cStem, 0.3), petM); pm.position.z = 0.012; pm.rotation.x = -out; pg.add(pm); } };
+    /* Petra: HAORI-LIKE PETAL SLEEVES - broad soft petals that GROW FROM THE ARM (rooted along the upper arm and forearm on the back/outer
+       side) and hang open behind it like the wide sleeves of a haori: gently cupped INWARD toward the arm, overlapping in a fan, and the
+       forearm petals drape well below the little hand like the deep sleeve pocket. The inner side of the arm stays open. */
+    const back = sd > 0 ? -Math.PI / 4 : -Math.PI * 3 / 4;
+    /* v164 (Petra: "make multiple petals and make them long like actual long sleeves"): MANY separate narrow petals in a fan around the
+       back/outer side of the arm, each one long - the forearm ones hang far below the hand, almost to the skirt hem, like a long kimono sleeve */
+    const drape = (grp, roots, n, wid, spread, c0, c1, tilt) => roots.forEach(([y, len], r) => { for (let k = 0; k < n; k++) { const t = n > 1 ? k / (n - 1) * 2 - 1 : 0, pg = new THREE.Group();
+        pg.rotation.y = back + t * spread + (r % 2) * spread / (n - 1); pg.position.y = y; grp.add(pg);
+        const pm = mesh(petal(len * (1 - 0.12 * Math.abs(t)) * (0.95 + 0.1 * ((k * 7 + r * 3) % 5) / 4), wid, -0.3, 0.07, c0, c1, 0.6, cStem, 0.1), petM); pm.position.z = 0.014; pm.rotation.x = -tilt - 0.015 * r; pg.add(pm); } });
+    /* v165 (Petra: petals START AT THE BASE OF THE ARM and CLOSE ALL THE WAY AROUND): full rings of petals right from the shoulder, then more
+       rings from the elbow, so the sleeve is a closed tube of petals that opens into a long hanging cuff below the hand */
+    const ring = (grp, rows, n, wid, c0, c1, tilt) => rows.forEach(([y, len], r) => { for (let k = 0; k < n; k++) { const pg = new THREE.Group(); pg.rotation.y = (k + (r % 2) * 0.5) / n * Math.PI * 2; pg.position.y = y; grp.add(pg);
+        const pm = mesh(petal(len * (0.94 + 0.12 * ((k * 7 + r * 3) % 5) / 4), wid, -0.3, 0.07, c0, c1, 0.6, cStem, 0.1), petM); pm.position.z = 0.016; pm.rotation.x = -tilt - 0.02 * r; pg.add(pm); } });
+    /* v166 Petra: shoulder ring REMOVED - the sleeve petals start at the elbow only */
+    ring(el, [[0.02, 0.8], [-0.07, 0.74]], 11, 0.11, cWhite, cTip, 0.12);
+    limbs.push({ sd, sh, el, wr, fingers }); });
+  const moveLimbs = (gk, fk) => limbs.forEach((l, i) => { const sw = 0.05 * Math.sin(t * 1.4 + i);
+    l.sh.rotation.set(-l.sd * (0.55 + 0.3 * fk - 0.25 * gk) - l.sd * sw, 0, 0.08 - 0.8 * gk + 0.1 * fk * Math.sin(t * 2 * Math.PI * 1.6), "XYZ");   /* shoulder: out over the skirt; back when gliding */
+    l.el.rotation.set(0, 0, 0.5 - 0.35 * gk + 0.05 * Math.sin(t * 1.7 + i));   /* elbow bends forward */
+    l.wr.rotation.set(l.sd * 0.25, 0, 0.2);   /* wrist turns the little hands inward */
+    l.fingers.forEach((f, k) => { f.rotation.x = 0.25 + 0.1 * Math.sin(t * 2 + k); }); });   /* fingers gently curled */
+  const wD = new Vv(), wY = new Vv(), wZ = new Vv(), wX = new Vv(), wM = new THREE.Matrix4();
+  const aimWing = (w, spread, sweep) => { const a = spread + (w.lower ? 1.15 : 0);   /* a: angle out from straight up; lower wings point out and down */
+    wD.set(-Math.sin(sweep) * (w.lower ? 0.85 : 1), Math.cos(a), w.sd * Math.sin(a)).normalize(); wY.copy(wD).negate();
+    wZ.set(-1, 0, 0).addScaledVector(wD, wD.x).normalize(); wX.crossVectors(wY, wZ).normalize(); wZ.crossVectors(wX, wY); wM.makeBasis(wX, wY, wZ); w.g.quaternion.setFromRotationMatrix(wM); };
+  /* POISON TAIL (Petra: "its tail has a little VERY poisonous barb"): a thin green stem tail slips out from under the back of the dress,
+     curls back and up, and ends in a small dark thorn barb with a glowing toxic tip and a drop of venom */
+  const tail = new THREE.Group(); tail.position.set(0, WY - 0.04, 0); body.add(tail);   /* Petra: tail ATTACHED - it is the stem body continuing down inside the skirt */
+  const tailPts = [new Vv(0, 0.06, 0), new Vv(0, -0.12, 0), new Vv(-0.04, -0.32, 0), new Vv(-0.17, -0.58, 0), new Vv(-0.55, -0.72, 0), new Vv(-0.9, -0.56, 0), new Vv(-1.03, -0.3, 0)];   /* Petra: the tail drops down inside and slips out UNDER the skirt hem, not through the petals */
+  tail.add(mesh(tube(tailPts, 0.076, 0.022, cStemD, cStem), stemM));
+  { const tip = tailPts[tailPts.length - 1], dir = tip.clone().sub(tailPts[tailPts.length - 2]).normalize(), bg = new THREE.ConeGeometry(0.045, 0.16, 14), barbM = new THREE.MeshPhysicalMaterial({ color: L("#3b1f4f"), roughness: 0.25, clearcoat: 1 });
+    const barb = mesh(bg, barbM); barb.position.copy(tip).addScaledVector(dir, 0.07); barb.quaternion.setFromUnitVectors(new Vv(0, 1, 0), dir); tail.add(barb);
+    [-1, 1].forEach(sd => { const h = mesh(new THREE.ConeGeometry(0.018, 0.07, 8), barbM); h.position.copy(tip).addScaledVector(dir, 0.02).add(new Vv(0.02, -0.01, sd * 0.03)); h.quaternion.setFromUnitVectors(new Vv(0, 1, 0), dir.clone().multiplyScalar(-0.6).add(new Vv(0, -0.4, sd * 0.6)).normalize()); tail.add(h); });   /* backward hooks: it's a BARB */
+    const glowM = new THREE.MeshStandardMaterial({ color: L("#b6ff5a"), emissive: L("#9dff3a"), emissiveIntensity: 1.2, roughness: 0.3 }), gt = mesh(new THREE.ConeGeometry(0.016, 0.06, 10), glowM);
+    gt.position.copy(tip).addScaledVector(dir, 0.16); gt.quaternion.copy(barb.quaternion); tail.add(gt);
+    const drop = mesh(new THREE.SphereGeometry(0.014, 10, 8), new THREE.MeshPhysicalMaterial({ color: L("#a8ff4a"), emissive: L("#7cff2a"), emissiveIntensity: 0.9, roughness: 0.05, clearcoat: 1, transparent: true, opacity: 0.85 }));
+    drop.scale.set(1, 1.4, 1); drop.position.copy(tip).addScaledVector(dir, 0.17).add(new Vv(0, -0.03, 0)); tail.add(drop); tail.userData.drop = drop; }
+
+  /* PETAL DRESS: a bell skirt made of flower petals in three layers hanging from the waist (longest at the bottom), with a petal bodice
+     wrapping the stem just above the waist. No legs: the dress hides where legs would be. */
+  const dress = new THREE.Group(); dress.position.y = WY; body.add(dress);
+  const layers = [[11, 0.7, 0.36, 0.72, 0, cPetal, cTip, 0.04], [9, 0.68, 0.33, 0.68, 0.5, cPetal.clone().lerp(cWhite, 0.35), cTip.clone().lerp(cPetal, 0.3), 0.06], [14, 0.66, 0.26, 0.64, 0.25, cWhite, cPetal, 0.08]];   /* Petra: EVERY petal spans the full length of the dress, waist to hem (inner layers used to stop halfway, which showed through) */
+  /* a smooth green flare where the stem widens into the skirt, fading to purple, so body and dress are one piece */
+  { const pts = []; for (let i = 0; i <= 16; i++) { const t = i / 16; pts.push(new THREE.Vector2(0.06 + 0.2 * Math.pow(t, 1.6), 0.16 - 0.3 * t)); }
+    const lg = new THREE.LatheGeometry(pts, 40); paint(lg, (x, y) => cStem.clone().lerp(cPetal, SS(0.08, -0.16, y))); lg.computeVertexNormals(); /* Petra v207: this flare cone showed through the see-through petals as a stray purple piece - no longer added */ }
+  /* Petra: petals BLEND into the body in shape too: each petal starts flat against the stem (pointing straight down along it) and only
+     then curves outward, so the skirt grows out of the body like the sepals of a flower */
+  const bend = (g, len, tilt) => { const P = g.attributes.position;   /* Petra v212: STRAIGHT petals - one straight slant from the waist, no curve */
+    { /* Petra v214: still straight, but the top of each petal eases GRADUALLY into the body: it starts flat against the stem and slowly
+         turns out over the first ~45% of its length, then runs dead straight to the tip */
+      const T = tilt * 0.85, N = 60, cy = [0], cz = [0]; for (let j = 1; j <= N; j++) { const th = T;   /* v215: back to one straight slant (v214 ease reverted) */ cy.push(cy[j - 1] - Math.cos(th) * len / N); cz.push(cz[j - 1] + Math.sin(th) * len / N); }
+      for (let i = 0; i < P.count; i++) { const v = Math.min(1, Math.max(0, -P.getY(i) / len)), f = v * N, j = Math.min(N - 1, Math.floor(f)), r = f - j; P.setXYZ(i, P.getX(i) * (0.22 + 0.78 * Math.sin(Math.PI / 2 * Math.min(1, v / 0.97)))   /* v217: the widening curve runs ALL the way to the tip */, cy[j] + (cy[j + 1] - cy[j]) * r, cz[j] + (cz[j + 1] - cz[j]) * r); }   /* Petra v215: each petal NARROWS gradually into the body where the skirt attaches (smooth taper over the top half), then keeps straight sides */
+      g.computeVertexNormals(); return; }
+    const N = 40, cy = [0], cz = [0];
+    for (let j = 1; j <= N; j++) { const v = (j - 0.5) / N, th = tilt * 1.25 * SS(0.0, 0.6, v); cy.push(cy[j - 1] - Math.cos(th) * len / N); cz.push(cz[j - 1] + Math.sin(th) * len / N); }
+    for (let i = 0; i < P.count; i++) { const v = Math.min(1, -P.getY(i) / len), j = Math.round(v * N), th = tilt * 1.25 * SS(0.0, 0.6, v), z = P.getZ(i) * SS(0, 0.25, v);
+      P.setXYZ(i, P.getX(i) * (0.35 + 0.65 * SS(0, 0.3, v)), cy[j] + z * Math.sin(th), cz[j] + z * Math.cos(th)); }
+    g.computeVertexNormals(); };
+  const skirt = []; STRAIGHT = true;
+  /* Petra v211: the stem ends in a smooth rounded green base (like the bulb under a flower) so every petal grows out of the body and the underside is closed */
+  { const rg = new THREE.SphereGeometry(0.078, 28, 18); rg.scale(1, 0.95, 1); const rm = mesh(rg, new THREE.MeshStandardMaterial({ color: cStem, roughness: 0.6 })); rm.position.y = 0.02; dress.add(rm); }
+  layers.forEach(([n, len, wid, tilt, off, c0, c1, y], li) => { for (let k = 0; k < n; k++) { const a = (k + off) / n * Math.PI * 2, g = new THREE.Group(), rv = Math.abs(Math.sin(k * 12.9898 + li * 78.233) * 43758.5453) % 1, len2 = len * [0.5, 0.75, 1][li] * (0.96 + 0.08 * rv),   /* Petra v209: tiered skirt - innermost layer full length (the hem), middle layer 75%, outermost layer HALF */ m = mesh(petal(len2, wid * (0.9 + 0.1 * (1 - rv)), 0, 0, c0, c1, 0.55, cStem, 0.55), petM);   /* Petra v212: each skirt petal is STRAIGHT and flat - no cup, no curl */   /* Petra v207: petals NOT all the same length (70-100%) */   /* Petra: petals face INWARD (hollow toward her, tips curl in like a tulip); the skirt BLENDS into the body: every petal grows out green from the stem */
+      bend(m.geometry, len2, tilt); g.position.y = y + 0.065; g.rotation.y = a; m.position.z = 0.062;   /* Petra v211: petal bases sit ON/in the body, not floating beside it */ m.rotation.x = 0; g.add(m); dress.add(g); skirt.push({ m, t: m.rotation.x, ph: k * 1.3 + li }); } }); STRAIGHT = false;
+  /* Petra: just a SKIRT (no petal top): the stem body shows above the waist */
+  /* Petra: no beads round the waist */
+
+  /* Petra 2026-11-28: "get the DOG HEAD so we can modify it" - she now wears Oakley's head (skull, snout, jaw, eyes with their dark rims,
+     floppy ears) taken from buildPetDog, recoloured to her green, with no fur and no nose; the oval head is kept only as a fallback */
+  const DOG_HEAD = typeof buildPetDog === "function";
+  if (DOG_HEAD) { const dog = buildPetDog("f"); dog.updateMatrixWorld(true); const HPv = dog.userData.headPivot;
+    const kill = []; HPv.traverse(o => { if (o.isInstancedMesh || o.isPoints || o.isLineSegments) kill.push(o); }); kill.forEach(o => o.parent && o.parent.remove(o));   /* no fur */
+    const green = L("#a9da9f"), greenD = L("#8fc887");
+    { const ears = []; HPv.traverse(o => { if (o.isMesh && o.geometry.attributes.color && o.material && o.material.side === THREE.DoubleSide) ears.push(o); }); ears.forEach(o => o.parent.remove(o)); }   /* Petra: NO EARS (Oakley's floppy ears are the double-sided skin flaps) */
+    const meshes0 = []; HPv.traverse(o => { if (o.isMesh) meshes0.push(o); });
+        const jawSet = new Set(); if (dog.userData.jaw) dog.userData.jaw.traverse(o => jawSet.add(o));   /* the jaw keeps its shape (no smoothing) so it stays closed against the skull */
+    const meshes = meshes0;
+    /* Petra: SHORTER SNOUT + SMOOTH FRONT/TOP of the head. Worked in the dog's own space (nose tip ~x 2.45, eyes ~x 1.9, y 2.87):
+       everything in front of the eyes is pushed back toward them, and the brow/forehead bumps are relaxed with a few smoothing passes */
+    const SX = 1.97, SK = 0.5;
+    const oakEyes = meshes.filter(o => o.geometry.type === "SphereGeometry" && o.geometry.attributes.position.count > 500).map(o => o.getWorldPosition(new Vv()));
+    /* Petra: the TOP of the head must be SMOOTH: everything above eye level is laid onto one smooth dome (an ellipsoid fitted to the
+       skull), which removes the crest on top and fills the dip in front of the forehead */
+    const DY = 2.98; const dome = { x0: 1e9, x1: -1e9, y1: -1e9, z1: 0 };
+    meshes.filter(o => o.geometry.attributes.color).forEach(o => { const P = o.geometry.attributes.position, v = new Vv(); for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld); if (v.y < DY || v.x < 0.5) continue; dome.x0 = Math.min(dome.x0, v.x); dome.x1 = Math.max(dome.x1, v.x); dome.y1 = Math.max(dome.y1, v.y); dome.z1 = Math.max(dome.z1, Math.abs(v.z)); } });
+    const DC = new Vv((dome.x0 + dome.x1) / 2, DY, 0), DR = new Vv((dome.x1 - dome.x0) / 2, Math.min(dome.y1 - DY, 0.42), dome.z1);
+    meshes.filter(o => o.geometry.attributes.color).forEach(o => { const P = o.geometry.attributes.position, M = o.matrixWorld, Mi = M.clone().invert(), v = new Vv();
+      for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(M); if (v.x > 0.5) { const w = SS(DY - 0.04, DY + 0.12, v.y); if (w > 0) { const d = v.clone().sub(DC).divide(DR), L = d.length(); if (L > 1e-4) { const tgt = d.multiplyScalar(1 / L).multiply(DR).add(DC); v.lerp(tgt, w); } } } if (v.x > SX) v.x = SX + (v.x - SX) * SK; v.applyMatrix4(Mi); P.setXYZ(i, v.x, v.y, v.z); }
+      /* smoothing: weld by position, average neighbours, only on the forehead/top-front region */
+      const idx = o.geometry.index; if (idx && !jawSet.has(o)) { const key = i => P.getX(i).toFixed(4) + "," + P.getY(i).toFixed(4) + "," + P.getZ(i).toFixed(4), id = new Map(), wid = new Int32Array(P.count); let n = 0;
+        for (let i = 0; i < P.count; i++) { const k = key(i); if (!id.has(k)) id.set(k, n++); wid[i] = id.get(k); }
+        const nb = Array.from({ length: n }, () => new Set()), pos = Array.from({ length: n }, () => new Vv()), wgt = new Float32Array(n);
+        for (let i = 0; i < P.count; i++) { pos[wid[i]].fromBufferAttribute(P, i); const w = v.fromBufferAttribute(P, i).applyMatrix4(M); wgt[wid[i]] = SS(2.6, 2.8, w.y) * SS(0.95, 1.25, w.x); }   /* Petra: smooth the SIDES too - the whole head above the jaw line, back to the neck */
+        for (let t = 0; t < idx.count; t += 3) { const a = wid[idx.getX(t)], b = wid[idx.getX(t + 1)], c = wid[idx.getX(t + 2)]; nb[a].add(b).add(c); nb[b].add(a).add(c); nb[c].add(a).add(b); }
+        for (let it = 0; it < 22; it++) { const np = pos.map((p, k) => { if (!wgt[k] || !nb[k].size) return p; const m = new Vv(); nb[k].forEach(j => m.add(pos[j])); m.multiplyScalar(1 / nb[k].size); return p.clone().lerp(m, 0.6 * wgt[k]); }); np.forEach((p, k) => pos[k].copy(p)); }
+        for (let i = 0; i < P.count; i++) P.setXYZ(i, pos[wid[i]].x, pos[wid[i]].y, pos[wid[i]].z); }
+      P.needsUpdate = true; o.geometry.computeVertexNormals(); o.geometry.computeBoundingBox(); o.geometry.computeBoundingSphere(); });
+    /* Petra v218: NO OVERBITE - the upper snout is pulled back so it ends just past the front of the lower jaw */
+    { const v = new Vv(); let jx = -1e9, ux = -1e9; const skinMs = meshes.filter(o => o.geometry.attributes.color);
+      skinMs.forEach(o => { const P = o.geometry.attributes.position; for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(o.matrixWorld); if (jawSet.has(o)) jx = Math.max(jx, v.x); else if (v.y < DY) ux = Math.max(ux, v.x); } });
+      if (jx > SX && ux > jx + 0.01) { const tgt = jx + 0.045, k = (tgt - SX) / (ux - SX);
+        skinMs.forEach(o => { if (jawSet.has(o)) return; const P = o.geometry.attributes.position, M = o.matrixWorld, Mi = M.clone().invert();
+          for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(M); if (v.x > SX) { const w = 1 - SS(DY - 0.1, DY + 0.05, v.y); v.x = SX + (v.x - SX) * (1 - (1 - k) * w); v.applyMatrix4(Mi); P.setXYZ(i, v.x, v.y, v.z); } }
+          P.needsUpdate = true; o.geometry.computeVertexNormals(); o.geometry.computeBoundingBox(); o.geometry.computeBoundingSphere(); }); } }
+    meshes.forEach(o => { const g = o.geometry, cA = g.attributes.color; if (cA && o.material && o.material.vertexColors) { o.material = o.material.clone(); for (let i = 0; i < cA.count; i++) { const l = 0.3 * cA.getX(i) + 0.6 * cA.getY(i) + 0.1 * cA.getZ(i), k = green.clone().lerp(greenD, Math.min(1, Math.max(0, 0.5 - l))); cA.setXYZ(i, k.r, k.g, k.b); } cA.needsUpdate = true; } });
+    /* hide the nose: the front-most small solid dark part */
+    { let best = null, bx = -1e9; const wp = new Vv(); meshes.forEach(o => { if (o.geometry.attributes.color) return; o.geometry.computeBoundingSphere(); if (o.geometry.boundingSphere.radius * o.getWorldScale(new Vv()).x > 0.2) return; o.getWorldPosition(wp); if (wp.x > bx) { bx = wp.x; best = o; } }); if (best) best.visible = false; }
+    HPv.updateMatrixWorld(true); const MW = HPv.matrixWorld.clone(); HPv.parent.remove(HPv); MW.decompose(HPv.position, HPv.quaternion, HPv.scale); HPv.updateMatrixWorld(true);   /* keep its pose, now relative to the wrapper */
+    const wrap = new THREE.Group(); wrap.add(HPv);
+    const box = new THREE.Box3().setFromObject(HPv), sz = box.getSize(new Vv()), sc = 0.46 / sz.y;   /* same height as her head was */
+    const TALL = 1.3, WIDE = 1.28;   /* Petra: head TALLER, then WIDER */ wrap.scale.set(sc, sc * TALL, sc * WIDE); wrap.position.set(-0.2 - box.min.x * sc, -(box.min.y + box.max.y) / 2 * sc * TALL, -(box.min.z + box.max.z) / 2 * sc * WIDE);
+    head.add(wrap); head.children.forEach(c => { if (c !== wrap && c !== hat && c.isMesh) c.visible = false; }); eyes.forEach(e => { e.visible = false; });
+    root.updateMatrixWorld(true); { const hb = new THREE.Box3().setFromObject(wrap); const top = head.worldToLocal(hb.max.clone()), bot = head.worldToLocal(hb.min.clone()); hat.scale.multiplyScalar(HAT_FIT); hat.position.y = top.y - HAT_SINK * (top.y - bot.y); hat.position.x += HAT_DX; hat.rotation.z = HAT_TILT = HAT_TILT2; }   /* Petra: hat sits ON the head (bigger, lower, less tilt) */ root.userData.dogHead = wrap;
+    /* Petra: the neck must go PROPERLY INTO THE (wider) HEAD: rebuild it so it thickens smoothly and flares into the underside and back of the
+       skull, ending well inside the head (no thin stick poking into a big head) */
+    { const hb2 = new THREE.Box3().setFromObject(wrap), lo = body.worldToLocal(hb2.min.clone()), hi = body.worldToLocal(hb2.max.clone());
+      const yTop = lo.y + 0.45 * (hi.y - lo.y), hz = (hi.z - lo.z) / 2, xc = lo.x + 0.3 * (hi.x - lo.x), y0 = 1.02, N = 28, pts = [], tB = (lo.y - y0) / (yTop - y0);   /* tB: where the head's underside is */
+      for (let i = 0; i <= N; i++) { const t = i / N, y = y0 + (yTop - y0) * t; pts.push(new THREE.Vector2(0.045 + (0.48 * hz - 0.045) * Math.pow(SS(tB * 0.6, tB + 0.1, t), 1.5), y)); }   /* Petra: UNDO the neck blend a bit - slimmer, widens only right under the head */   /* widens gradually up the neck to about the head's width where it meets the head */
+      const g2 = new THREE.LatheGeometry(pts, 32), P = g2.attributes.position;
+      for (let i = 0; i < P.count; i++) { const y = P.getY(i), t = (y - y0) / (yTop - y0), k = SS(tB * 0.5, tB + 0.1, t); P.setX(i, P.getX(i) * (1 + 0.2 * k) + 0.012 + (xc - 0.012) * Math.pow(SS(0.1, tB + 0.1, t), 1.2)); }
+      g2.computeVertexNormals(); neckMesh.geometry.dispose(); neckMesh.geometry = g2; }   /* hat sits on the top of the (taller) head */
+    /* Petra: her own beady black eyes (with lashes) go on the FRONT of the dog head; Oakley's amber eyes, rims and any other solid
+       (non-skin) bits are hidden. Each eye is found by a ray from inside the skull out to the face surface. */
+    meshes.forEach(o => { if (!(o.geometry.attributes.color && o.material && o.material.vertexColors)) o.visible = false; });
+    /* Petra: eyes placed WHERE OAKLEY'S EYES SIT (in his sockets), facing the way his eyes faced */
+    root.updateMatrixWorld(true); const sk = new Vv(); wrap.getWorldScale(sk); const hs = new Vv(); head.getWorldScale(hs);
+    const cen = head.worldToLocal(new THREE.Box3().setFromObject(wrap).getCenter(new Vv()));
+    eyes.forEach((e, i) => { const sd = i === 0 ? -1 : 1, src = oakEyes.find(p => Math.sign(p.z) === sd) || oakEyes[i]; if (!src) return;
+      const pl = head.worldToLocal(wrap.localToWorld(src.clone())), d = pl.clone().sub(new Vv(cen.x - 0.05, pl.y, 0)).normalize();
+      e.position.copy(pl).addScaledVector(d, 0.012); e.scale.setScalar(1.5); e.quaternion.setFromUnitVectors(new Vv(0, 0, 1), d); e.visible = true; });   /* a bit bigger and sitting out of the socket so they read clearly */
+    /* Petra: a CUTE MOUTH LINE - a small soft smile with little upturned corners, traced onto the front of the face below the eyes
+       (each point found by a ray from in front of the face back onto the skin, then lifted just off it) */
+    { const skin = []; wrap.traverse(o => { if (o.isMesh && o.visible) skin.push(o); }); const rc = new THREE.Raycaster(), ey = eyes.reduce((a, e) => a + e.position.y, 0) / eyes.length;
+      /* Petra v216: the line now FOLLOWS HER REAL MOUTH - the seam where the jaw meets the upper snout. Rays sweep round the muzzle from
+         one cheek, over the front, to the other cheek; at each angle we step down the face until the ray first lands on the jaw, and put
+         the line right there, lifted just off the skin */
+      const jawS = new Set(); if (dog.userData.jaw) dog.userData.jaw.traverse(o => jawS.add(o)); const pts = [];
+      const C0 = new Vv(cen.x - 0.05, 0, 0);
+      for (let k = 0; k <= 40; k++) { const ph = (k / 40 * 2 - 1) * 1.35, d = new Vv(Math.cos(ph), 0, Math.sin(ph)); let last = null;
+        for (let y = ey - 0.02; y > ey - 0.45; y -= 0.0025) { const o = C0.clone().setY(y).addScaledVector(d, 1.5); rc.set(head.localToWorld(o.clone()), head.localToWorld(o.clone().addScaledVector(d, -1)).sub(head.localToWorld(o.clone())).normalize());
+          const h = rc.intersectObjects(skin, false)[0]; if (!h) { last = null; continue; } if (jawS.has(h.object)) { if (last) { const a = head.worldToLocal(h.point.clone()), b = last; const m = a.addScaledVector(d, 0.007); m.y += 0.003; pts.push(m); } break; } last = head.worldToLocal(h.point.clone()); } }
+      if (pts.length > 4) { const mm = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 60, 0.0065, 6, false), new THREE.MeshStandardMaterial({ color: L("#3e5a3a"), roughness: 0.7 })); head.add(mm); root.userData.mouth = mm; } } }
+  const FLOAT = 0.14;   /* floats above the ground */
+  body.position.y = FLOAT;
+  let t = 0, mode = "idle";
+  /* Petra v211: a SLEEVELESS petal TOP (what she meant by "sash"): a fitted satin bodice hugging her stem from the waist up to just under
+     the arms, with a sweetheart neckline, a ring of small glowing petals along the neckline, gold piping top and bottom and a gold bead
+     at the front. Deep periwinkle at the waist fading to pale lavender at the top. The button toggles it to compare. */
+  const sash = new THREE.Group(); body.add(sash); sash.visible = false;   /* Petra v219: she does NOT want the top - hidden, button removed (code kept in case) */
+  { const Y0 = WY - 0.02, stemR = y => 0.075 + (0.042 - 0.075) * Math.min(1, Math.max(0, (y - (WY - 0.06)) / (NY - WY + 0.06))), stemX = y => 0.015 * Math.sin(Math.PI * Math.min(1, Math.max(0, (y - (WY - 0.06)) / 0.36))),
+      yTop = a => { const f = Math.atan2(Math.sin(a - Math.PI / 2), Math.cos(a - Math.PI / 2)), af = Math.abs(f); return 1.15 + 0.045 * Math.exp(-Math.pow((af - 0.45) / 0.28, 2)) - 0.03 * Math.exp(-Math.pow(af / 0.14, 2)) - 0.035 * SS(1.4, 3.0, af); },
+      NA = 64, NV = 14, pos = [], col = [], idx = [], c = new THREE.Color();
+    const pt = (a, v, out) => { const y = Y0 + (yTop(a) - Y0) * v, r = stemR(y) * (1.06 + 0.06 * Math.sin(Math.PI * v)) + 0.004; return [stemX(y) + Math.sin(a) * r, y, Math.cos(a) * r]; };
+    for (let ia = 0; ia <= NA; ia++) for (let iv = 0; iv <= NV; iv++) { const a = ia / NA * Math.PI * 2, v = iv / NV; pos.push(...pt(a, v));
+      c.copy(cTip).lerp(cPetal, SS(0, 0.6, v)).lerp(cWhite, SS(0.55, 1, v) * 0.7); const pan = Math.pow(Math.abs(Math.cos(a * 6)), 40) * 0.12; c.lerp(cWhite, pan); col.push(c.r, c.g, c.b); }   /* faint pale panel seams */
+    for (let ia = 0; ia < NA; ia++) for (let iv = 0; iv < NV; iv++) { const q = ia * (NV + 1) + iv, r = q + NV + 1; idx.push(q, q + 1, r, r, q + 1, r + 1); }
+    const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+    sash.add(mesh(g, new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, clearcoat: 0.6, clearcoatRoughness: 0.3, sheen: new THREE.Color(1, 1, 1), side: THREE.DoubleSide, emissive: cTip, emissiveIntensity: 0.12 })));
+    /* gold piping along the neckline and the waist */
+    const goldM = new THREE.MeshStandardMaterial({ color: cGold, emissive: cGold, emissiveIntensity: 0.35, roughness: 0.35, metalness: 0.3 });
+    [1, 0].forEach(v => { const ps = []; for (let ia = 0; ia < NA; ia++) ps.push(new Vv(...pt(ia / NA * Math.PI * 2, v))); sash.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ps, true), 96, 0.0032, 6, true), goldM)); });
+    /* small glowing petals rising from the neckline, like the top of a flower bud */
+    const NP = 16; for (let k = 0; k < NP; k++) { const a = (k + 0.5) / NP * Math.PI * 2, p0 = pt(a, 1), gp = new THREE.Group(); gp.position.set(...p0); gp.rotation.y = a; sash.add(gp);
+      const big = 1 - 0.35 * SS(1.4, 3.0, Math.abs(Math.atan2(Math.sin(a - Math.PI / 2), Math.cos(a - Math.PI / 2))));
+      const pm = mesh(petal(0.1 * big, 0.06 * big, -0.35, -0.2, cWhite, cPetal, 0.6), petM); pm.rotation.x = Math.PI + 0.5; pm.position.y = -0.012; gp.add(pm); }
+    /* a tiny gold bead at the centre of the sweetheart dip */
+    const bead = mesh(new THREE.SphereGeometry(0.011, 12, 10), goldM); bead.position.set(...pt(Math.PI / 2, 0.93)); bead.position.x += 0.006; sash.add(bead); }
+  root.userData.modes = [["idle", "Base model"], ["fly", "Fly"], ["glide", "Glide"]];   /* Petra: she is a FLYER (hovers at rest, beats her petal wings to fly, can also glide) */
+  let flyK = 0;
+  let glideK = 0; root.userData.setMode = m => { if (m === "sash") { sash.visible = !sash.visible; return; } mode = m; };
+  root.userData.eyes = eyes;
+  /* Petra: a faint SPARKLE TRAIL while she glides - tiny glints shed from her petal-arm tips that drift back, fall and fade */
+  const sparks = [], spCol = [L("#fff4c2"), L(FY ? "#dfe3fc" : "#e7d6ff"), L("#d6ffd0")]; let spT = 0;
+  for (let i = 0; i < 48; i++) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: spCol[i % 3], transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending })); sp.visible = false; sparks.push({ sp, life: 0, v: new Vv() }); }
+  const tipW = new Vv(), back = new Vv(), wsc = new Vv();
+  const sparkle = dt => { const holder = root.parent || root; spT += dt * glideK * 26;
+    while (spT > 1) { spT -= 1; const s = sparks.find(q => q.life <= 0); if (!s) break; const a = arms[Math.floor(Math.random() * arms.length)];
+      tipW.set((Math.random() - 0.5) * 0.15, -0.6 - 0.35 * Math.random(), 0); a.g.localToWorld(tipW); holder.worldToLocal(tipW); s.sp.position.copy(tipW);
+      root.getWorldScale(wsc); back.set(-1, 0, 0).transformDirection(root.matrixWorld); s.v.copy(back).multiplyScalar(0.5 * wsc.x).add(new Vv((Math.random() - 0.5) * 0.1, -0.12 - 0.1 * Math.random(), (Math.random() - 0.5) * 0.1).multiplyScalar(wsc.x));
+      s.life = 1; s.sc = (0.035 + 0.04 * Math.random()) * wsc.x; if (s.sp.parent !== holder) holder.add(s.sp); s.sp.visible = true; }
+    sparks.forEach(s => { if (s.life <= 0) return; s.life -= dt / 1.3; s.sp.position.addScaledVector(s.v, dt); const f = Math.max(0, s.life); s.sp.material.opacity = f * (0.6 + 0.4 * Math.sin(f * 30)); s.sp.scale.setScalar(s.sc * (0.5 + f)); if (s.life <= 0) s.sp.visible = false; }); };
+  root.userData.update = dt => { t += dt || 0.016; glideK += ((mode === "glide" || mode === "fly" ? 1 : 0) - glideK) * Math.min(1, (dt || 0.016) * 4); flyK += ((mode === "fly" ? 1 : 0) - flyK) * Math.min(1, (dt || 0.016) * 4);
+    body.position.y = FLOAT + 0.035 * Math.sin(t * 2.1) + flyK * (0.35 + 0.06 * Math.sin(t * 2 * Math.PI * 1.6 + 1.2));   /* gentle hover; when flying she rises and bobs with each wingbeat */
+    body.rotation.z = 0.03 * Math.sin(t * 1.05) - 0.35 * glideK;   /* leans forward into a glide */
+    stamens.forEach(st => { st.g.rotation.z = 0.06 * Math.sin(t * 1.6 + st.ph); });   /* stamens sway gently */
+    { const p = 0.5 + 0.5 * Math.sin(t * 2.2); orbM.emissiveIntensity = 1.1 + 0.6 * p; halo.scale.setScalar(0.3 + 0.08 * p); halo.material.opacity = 0.35 + 0.25 * p; orbL.intensity = 0.12 + 0.12 * p; }   /* the orb glows and pulses */
+    const gk = glideK, beat = Math.sin(t * 2 * Math.PI * 1.6); moveLimbs(glideK - flyK * 0.0, flyK); moveRibbons(); wingsF.forEach(w => aimWing(w, 0.55 + flyK * 0.2 + (gk - flyK) * 0.75, 1.0 - 0.15 * (gk - flyK) + 0.12 * Math.sin(t * 3.1 + w.lower) * (1 - gk) + flyK * 0.6 * beat));   /* Petra: wings sweep SIDE TO SIDE (forward and back), not up and down */   /* Petra: wings sweep further BACK */   /* petal wings: gentle flutter at rest, beat to fly, spread flat to glide */
+    tail.rotation.y = 0.12 * Math.sin(t * 1.2); tail.rotation.z = 0.05 * Math.sin(t * 1.7); const dp = tail.userData.drop; if (dp) dp.scale.y = 1.4 + 0.2 * Math.sin(t * 3);
+    skirt.forEach(s => { s.m.rotation.x = s.t + 0.02 * Math.sin(t * 2.1 + s.ph * 0.4); });   /* the petals of the dress sway as she bobs */
+        hat.rotation.z = HAT_TILT + 0.03 * Math.sin(t * 1.7 + 1); root.updateMatrixWorld(true); sparkle(dt || 0.016); };
+  root.userData.update(0.016);
+  if (M) root.scale.setScalar(1.04);
+  return root;
+}
+
+/* Petra: a regular PETIRRETTI (not Fyraetia): old purple + hat stamens, no orb */
+function buildPetirretti(sex) { return buildFlowerFairy(sex, "species"); }
+
 /* ---- spirits-src/dragonbase.js (lazy) ---- */
 let __DB = null; const __mkDB = () => { if (!window.__WB_DB) { const src = document.getElementById("wbDragonBase"), sc = document.createElement("script"); sc.textContent = src ? src.textContent : ""; document.head.appendChild(sc); } return window.__WB_DB; };
 const DB = new Proxy({}, { get: (t, k) => (__DB || (__DB = __mkDB()))[k] });
@@ -40701,7 +41080,7 @@ function stormArcs(root) {
     coreM.opacity = 0.75 + 0.25 * Math.random(); glowM.opacity = 0.22 + 0.18 * flash; };
 }
 
-return { buildHopper, buildMimic, buildMossGiant, buildKelpGrazer, buildSeaDragon, buildWeasel, buildZinxygu, buildSibure3, buildKjbi3, buildExiliel2, buildWaterSpirit, buildPetDog, buildStormling };
+return { buildHopper, buildMimic, buildMossGiant, buildKelpGrazer, buildSeaDragon, buildWeasel, buildZinxygu, buildSibure3, buildKjbi3, buildExiliel2, buildWaterSpirit, buildPetDog, buildStormling, buildFlowerFairy };
 })();
 const NEW_STAGES = (() => { const S = (n, sp) => [[n[0], 0.45, 50], [n[1], 0.62, 110], [n[2], 0.82, 200], [n[3], 1.0, 0]].map(([name, scale, need], i) => Object.assign({ name, scale, need }, ...Object.entries(sp).map(([k, v]) => ({ [k]: +(v * (0.82 + 0.06 * i)).toFixed(1) }))));
   return { fipug: S(["Nymph", "Hopper", "Fipug", "Elder Fipug"], { walk: 2.6, run: 6.0, jump: 9 }),
@@ -40747,6 +41126,19 @@ Object.assign(NEW_STAGES, (() => { const S = (n, sp) => [[n[0], 0.45, 50], [n[1]
 const buildWaviriaPlayer = () => ncPlayer("waviria", () => foxAtk(NEWCR.buildWaterSpirit(SEX_NOW)), { size: "Small", ground: true, headAt: new THREE.Vector3(0.6, 0.6, 0), mode: s => s.sleep ? "sleep" : s.flap ? "fly" : s.walk > 0.05 ? (s.gal ? "run" : "walk") : "idle" });
 const buildOakleyPlayer = () => ncPlayer("oakley", () => foxAtk(NEWCR.buildPetDog(SEX_NOW)), { size: "Small", ground: true, headAt: new THREE.Vector3(0.6, 0.7, 0), mode: s => s.sleep ? "sleep" : s.walk > 0.05 ? (s.gal ? "run" : "walk") : "idle" });
 const buildStomirilPlayer = () => ncPlayer("stomiril", () => NEWCR.buildStormling(SEX_NOW), { size: "Medium", ground: true, headAt: new THREE.Vector3(0.7, 1.4, 0), mode: s => s.sleep ? "sleep" : s.flap ? "fly" : s.walk > 0.05 ? (s.gal ? "run" : "walk") : "idle" });
+/* PETIRRETTI + FYRAETIA (Petra 2026-11-29): the flower fairy from the Modeling thread (fairy-src/fairy.js).
+   Petirretti = the purple species (sold in Fyraetia's Greenhouse). Fyraetia = Petra's own persona (periwinkle + glowing hat orb), a kind of her own,
+   gifted to Petra's account only. The hat orb's little PointLight is taken out: adding a light while playing makes every shader recompile (a freeze);
+   the orb still glows by itself. */
+const fyNoLight = r => { const L = []; r.traverse(o => { if (o.isLight) L.push(o); }); L.forEach(o => o.parent && o.parent.remove(o)); return r; };
+const buildFlowerFairy = (sex, variant) => fyNoLight(NEWCR.buildFlowerFairy(sex, variant));   /* also used by the Market's Fyraetia visits (mpmarket.js fyModel) */
+Object.assign(NEW_STAGES, (() => { const S = (n, sp) => [[n[0], 0.45, 50], [n[1], 0.62, 110], [n[2], 0.82, 200], [n[3], 1.0, 0]].map(([name, scale, need], i) => Object.assign({ name, scale, need }, ...Object.entries(sp).map(([k, v]) => ({ [k]: +(v * (0.82 + 0.06 * i)).toFixed(1) }))));
+  return { petirretti: S(["Bud", "Sprout", "Petirretti", "Elder Petirretti"], { walk: 3.4, run: 7.6, jump: 7 }),
+    fyraetia: S(["Fyraetia", "Fyraetia", "Fyraetia", "Fyraetia"], { walk: 3.4, run: 7.6, jump: 7 }) }; })());
+/* she floats, so moving = the same hover; running and gliding spread the petal arms; she has no sleep pose yet, so she rests hovering */
+const fyMode = s => s.flap ? "glide" : s.walk > 0.05 && s.gal ? "fly" : "idle";
+const buildPetirrettiPlayer = () => ncPlayer("petirretti", () => buildFlowerFairy(SEX_NOW, "species"), { size: "Medium", ground: true, headAt: new THREE.Vector3(0.1, 1.6, 0), mode: fyMode, bob: 0.04 });
+const buildFyraetiaPlayer = () => ncPlayer("fyraetia", () => buildFlowerFairy("f"), { size: "Medium", ground: true, headAt: new THREE.Vector3(0.1, 1.6, 0), mode: fyMode, bob: 0.04 });
 
 /* Petra 2026-11-25: Zinxygu was renamed Yxiyna (the old name goes to a new sky dragon later). Old saves are moved over once. */
 try { if (!localStorage.getItem("wbmig-zin1")) { localStorage.setItem("wbmig-zin1", "1");   /* run ONCE: the new Zinxygu (qilin, 2026-11-26) uses the old key again */
@@ -41642,7 +42034,7 @@ function makeStick() { if (!stickMat) stickMat = { w: std("#8a6440"), l: std("#6
   for (let i = 0; i < 3; i++) { const l = new THREE.Mesh(new THREE.SphereGeometry(0.13, 6, 4), stickMat.l); l.scale.set(1.4, 0.35, 0.8); l.position.set((i - 1) * 0.22, 0.14, (i % 2 ? 0.1 : -0.1)); l.rotation.y = i; g.add(l); }
   const glowS = new THREE.Sprite(new THREE.SpriteMaterial({ map: murkGlowTex(), color: 0xfff0b0, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending })); glowS.scale.setScalar(1.4); glowS.position.y = 0.3; g.add(glowS);   /* a soft glow so they're easy to spot */
   return g; }
-const wantsNest = () => player.sex !== "m" && player.stage >= 2 && !CR().swim && !(player.baby && !player.baby.grown);
+const wantsNest = () => player.sex !== "m" && player.stage >= 2 && !CR().swim && !CR().persona && !(player.baby && !player.baby.grown);
 function spawnStick(far) { for (let k = 0; k < 40; k++) { const a = rnd() * 6.283, r = (far ? 50 : 12) + rnd() * (far ? 70 : 60), x = player.x + Math.cos(a) * r, z = player.z + Math.sin(a) * r;
     if (H(x, z) > 0.4 && riverDist(x, z) > 6 && inWorld(x, z, 8)) { const g = makeStick(); g.position.set(x, H(x, z), z); g.rotation.y = rnd() * 6.3; scene.add(g); sticks.push({ x, z, g }); return; } } }
 function clearSticks() { sticks.forEach(s => scene.remove(s.g)); sticks.length = 0; }
@@ -41674,6 +42066,7 @@ function updateCall(dt) { if (player.callT > 0) player.callT -= dt; if (callRing
 /* Petra: nests can go in burrows too: eggs, nests and babies stand on the burrow floor when they're inside one */
 const eggFloor = (x, z, y) => { const a = y != null ? burrowAt(x, z, y + 0.3) : null; return a ? a.fl : H(x, z); };
 function layEgg() { const b = player.baby;
+  if (CR().persona) { toast(CR().name + " is one of a kind", "She can't lay eggs or have babies.", 3); return; }   /* Petra 2026-11-29: Fyraetia is unique */
   if (b && !b.grown) { toast(b.egg ? "You already have an egg" : "You already have a baby", b.egg ? "Stay close to keep it warm." : "Look after it until it's grown up.", 2.5); return; }
   if (player.sex === "m") { toast("Only females lay eggs", "Males are a bit bigger and hit harder instead. Play a female to raise a baby.", 3); return; }
   if (player.stage < 2) { toast("Too young", "You can lay an egg when you're an Adult.", 2.5); return; }
@@ -41696,7 +42089,7 @@ function babyStatusText0(b) { if (b.egg) return "Your egg: " + Math.floor(b.warm
 function updateBaby(dt) { const b = player.baby; __pf("sticks", () => updateSticks(dt)); updateCall(dt); __pf("nightev", () => updateNightEvents(dt)); __pf("herd", () => updateHerd(dt)); __pf("journal", () => updateJournal(dt)); __pf("hidden", () => updateHidden(dt));
   if (b && b.nest && !nestMesh) nestMesh = makeNestMesh(b.x, b.z); if (nestMesh && (!b || !b.nest)) { scene.remove(nestMesh); nestMesh = null; }
   $("babySec").hidden = !b && !(wantsNest() && player.nestMat > 0); if (!b && wantsNest() && player.nestMat > 0) { $("babyTxt").textContent = "Nest material: " + player.nestMat + "/" + NEST_NEED; $("bbFood").hidden = $("bbWater").hidden = true; $("bbHp").querySelector("span").textContent = "Nest"; setBar("bbHp", player.nestMat / NEST_NEED * 100); }
-  if (!b) { if (player.stage >= 2 && player.sex !== "m" && !player.babyHint && !player.dead) { player.babyHint = true; toast("You can have a baby now!", CR().swim ? "Press B to lay an egg in the water. Keep it warm, then feed your baby and keep it safe." : "Gather 5 glowing sticks and leaves, then press B to build a nest and lay your egg in it.", 5.5); } return; }
+  if (!b) { if (player.stage >= 2 && player.sex !== "m" && !player.babyHint && !player.dead && !CR().persona) { player.babyHint = true; toast("You can have a baby now!", CR().swim ? "Press B to lay an egg in the water. Keep it warm, then feed your baby and keep it safe." : "Gather 5 glowing sticks and leaves, then press B to build a nest and lay your egg in it.", 5.5); } return; }
   const s = sizeK(), dP = Math.hypot(player.x - b.x, player.z - b.z);
   if (b.egg) { if (!eggMesh) eggMesh = makeEggMesh();
     const close = dP < 4 + 2 * s && (player.inside == null) === (b.inside == null); b.warm = clamp(b.warm + (close ? dt * (player.sitK > 0.5 || player.sleep > 0 ? 2.2 : 1) * (b.nest ? 1.25 : 1) : -dt * (b.nest ? 0.06 : 0.25)), 0, BABY_HATCH);
@@ -42525,12 +42918,12 @@ const CREATURES = {
     desc: "A big, fluffy moth with glowing eye spots on its wings and long glowing streamer antennae. Eats plants and flies, and glowing dust falls when it does.", special: "Flies, eats plants" },
   viluv: { name: "Viluv", stages: NC_STAGES.viluv, build: i => buildViluvPlayer(i), hp: [300, 430, 660, 800], bite: [32, 48, 70, 95], size: "Large", pounce: true,   /* Petra 2026-11-18: starry panther */
     desc: "A sleek panther with a velvet coat of night blue full of twinkling stars. Stand still for a few seconds and it fades almost invisible. Pounces bite 1.5x harder.", special: "Fades when still, pounce" },
-  uqisa: { name: "Uqisa", stages: NC_STAGES.uqisa, build: i => buildUqisaPlayer(i), hp: [220, 330, 490, 620], bite: [24, 36, 52, 70], size: "Medium", swim: true,   /* Petra 2026-11-18: scaled seal-otter */
-    desc: "A sleek, playful seal-otter covered in shimmering fish scales, with long glowing fins. Swims fast in the river and the sea, but is slow on land and dries out there. Hunts fish and prey.", special: "Swims, hunts" },
+  uqisa: { name: "Uqisa", stages: NC_STAGES.uqisa, build: i => buildUqisaPlayer(i), hp: [220, 330, 490, 620], bite: [24, 36, 52, 70], size: "Medium", swim: true, omni: true,   /* Petra 2026-11-18: scaled seal-otter; 2026-11-29 omnivore */
+    desc: "A sleek, playful seal-otter covered in shimmering fish scales, with long glowing fins. Swims fast in the river and the sea, but is slow on land and dries out there. Hunts fish and prey.", special: "Swims, eats anything" },
   ulysiqa: { name: "Ulysiqa", stages: NC_STAGES.ulysiqa, build: i => buildUlysiqaPlayer(i), hp: [115, 175, 260, 330], bite: [9, 14, 21, 29], size: "Small", fly: true, sun: true,   /* Petra 2026-11-18: see-through jelly-ray */
     desc: "A see-through jelly-ray that floats through the air, with lights drifting inside it and long tentacle tails. Lives on sunlight instead of hunting, so prey isn't scared of it.", special: "Flies, eats sunlight" },
-  yuibic: { name: "Yuibic", stages: N3_STAGES.yuibic, build: i => buildYuibicPlayer(i), hp: [190, 285, 420, 530], bite: [18, 27, 40, 54], size: "Small", semi: true,   /* Petra 2026-11-18: star salamander */
-    desc: "A little star salamander with glowing star spots. At home on land and in water, it swims fast and never dries out. Hunts small prey, and curls into a ring to sleep.", special: "Swims, hunts" },
+  yuibic: { name: "Yuibic", stages: N3_STAGES.yuibic, build: i => buildYuibicPlayer(i), hp: [190, 285, 420, 530], bite: [18, 27, 40, 54], size: "Small", semi: true, omni: true,   /* Petra 2026-11-18: star salamander; 2026-11-29 omnivore */
+    desc: "A little star salamander with glowing star spots. At home on land and in water, it swims fast and never dries out. Hunts small prey, and curls into a ring to sleep.", special: "Swims, eats anything" },
   vrikuu: { name: "Vrikuu", stages: N3_STAGES.vrikuu, build: i => buildVrikuuPlayer(i), hp: [150, 225, 330, 420], bite: [12, 18, 27, 36], size: "Small", sun: true, climb: true,   /* Petra 2026-11-18: bamboo stick bug */
     desc: "A bamboo stick bug with flower-tipped antennae. Lives on sunlight, so prey isn't scared of it. Very fast, and it can run straight up trees and walls.", special: "Fast, wall walking, eats sunlight" },
   vaygiu: { name: "Vaygiu", stages: N3_STAGES.vaygiu, build: i => buildVaygiuPlayer(i), hp: [495, 740, 1100, 1385], bite: [44, 65, 94, 126], size: "Huge", swim: true, sun: true, photoCarn: true,   /* Petra 2026-11-18: reef-backed eel whale */
@@ -42551,10 +42944,10 @@ const CREATURES = {
     desc: "A slim snowy cat with a very long tail and wide rounded owl wings made of frost that glow orange at the tips, like snow at sunrise. Sunrise-orange back and bands, an ice-blue belly, ice crystals along its back, clear ice ear tufts and claws, and huge snowshoe paws. A shy, gentle grazer that nibbles frosted berries and glides low over the snow.", special: "Glides, eats plants" },
   aphivi: { name: "Aphivi", stages: N10_STAGES.aphivi, build: i => buildAphiviPlayer(i), hp: [485, 730, 1105, 1405], bite: [36, 57, 88, 120], size: "Large", pounce: true,   /* Petra 2026-11-21: the star wolf (no wings since v15) */
     desc: "A tall, elegant wolf with soft fur-like feathers, midnight blue on the back fading to silver, scattered with tiny pale star freckles that glow at night. A silver-blue moon crest marks its chest, its eyes are ice blue, its claws are clear glass, and its long slim tail ends in a fan of see-through glass feathers. A graceful hunter that runs silently over the snow at night.", special: "Pounces, star freckles glow at night" },
-  lilivaba: { name: "Lilivaba", stages: N9_STAGES.lilivaba, build: i => buildLilivabaPlayer(i), hp: [300, 460, 720, 920], bite: [24, 38, 60, 82], size: "Medium", fly: true, flyK: 2.0,   /* Petra 2026-11-21: the masked feather fox */
-    desc: "A fox covered in teal feathers, with tall ears, a big feathered brush tail and broad rounded bird wings. Its whole face is a white bony mask that is part of its skull, with periwinkle eyes glowing from deep eye holes. A patient dusk hunter that circles high on slow, graceful wingbeats, then drops silently onto prey.", special: "Flies, silent dive hunter" },
-  yxae: { name: "Yxae", stages: N8_STAGES.yxae, build: i => buildYxaePlayer(i), hp: [530, 800, 1200, 1530], bite: [62, 95, 140, 182], size: "Large", bloom: true, climb: true, ceilWalk: true,   /* Petra 2026-11-21: the petal fawn; 2026-11-23: climbs walls and walks on ceilings */
-    desc: "A sweet-looking deer with a frill of petals. When it hunts, its face opens into a four-petal flower jaw and its frill turns bruise purple. Fast, with a very strong bite. Its Bloom freezes nearby prey in place.", special: "Bloom: freezes prey" },
+  lilivaba: { name: "Lilivaba", stages: N9_STAGES.lilivaba, build: i => buildLilivabaPlayer(i), hp: [300, 460, 720, 920], bite: [24, 38, 60, 82], size: "Medium", fly: true, flyK: 2.0, omni: true,   /* Petra 2026-11-21: the masked feather fox; 2026-11-29 omnivore */
+    desc: "A fox covered in teal feathers, with tall ears, a big feathered brush tail and broad rounded bird wings. Its whole face is a white bony mask that is part of its skull, with periwinkle eyes glowing from deep eye holes. A patient dusk hunter that circles high on slow, graceful wingbeats, then drops silently onto prey.", special: "Flies, silent dive hunter, eats plants too" },
+  yxae: { name: "Yxae", stages: N8_STAGES.yxae, build: i => buildYxaePlayer(i), hp: [530, 800, 1200, 1530], bite: [62, 95, 140, 182], size: "Large", bloom: true, climb: true, ceilWalk: true, sun: true, photoCarn: true,   /* Petra 2026-11-29: photo-carnivore. Petra 2026-11-21: the petal fawn; 2026-11-23: climbs walls and walks on ceilings */
+    desc: "A sweet-looking deer with a frill of petals. When it hunts, its face opens into a four-petal flower jaw and its frill turns bruise purple. Fast, with a very strong bite. Its Bloom freezes nearby prey in place.", special: "Bloom: freezes prey, also eats sunlight" },
   lumivuu: { name: "Lumivuu", stages: SHR_STAGES.lumivuu, build: i => buildLumivuuPlayer(i), hp: [438, 688, 1000, 1250], bite: [30, 47, 68, 85], size: "Medium", bright: "Moonlit Meadow", sun: true,   /* Petra 2026-11-24: a Bright One (shrine creature), earned at its shrine */
     desc: "Lumivuu, the Moonbearer: the Bright One of Moonlit Meadow. A huge, gentle moon stag that lies curled up in a hidden glade of the Moonlit Meadow. Its silver-white coat fades to soft lavender underneath, with small glowing star spots along its back. Tall crystal antlers branch up from its head, every tip glowing, and a crescent moon floats between them. A glowing ribbon mane runs down its neck, its long silky tail curls around its side with a glowing tip, its eyes shine moon-silver, and its dark blue hooves have gold bands.", special: "Lives on moonlight" },
   foluxia: { name: "Foluxia", stages: SHR_STAGES.foluxia, build: i => buildFoluxiaPlayer(i), hp: [420, 660, 960, 1200], bite: [31, 50, 72, 90], size: "Medium", bright: "Glowcap Jungle", omni: true,   /* Petra 2026-11-24: a Bright One (shrine creature), earned at its shrine */
@@ -42610,6 +43003,10 @@ const CREATURES = {
     desc: "Oakley, Petra's dog. A big, very furry golden-red dog with a long fluffy coat, creamy feathering on the chest and legs, soft floppy ears, a dark muzzle and a big bushy plumed tail. He sleeps curled up like a fox.", special: "Eats meat, sleeps curled up" },
   stomiril: { name: "Stomiril", stages: NEW_STAGES.stomiril, build: i => buildStomirilPlayer(i), hp: [280, 420, 620, 790], bite: [32, 48, 70, 94], size: "Medium", fly: true, flyK: 1.6,   /* fierce storm dragon */
     desc: "Stomiril, a fierce furry storm dragon. Slate-grey fur, huge feathered storm wings fading to white with lightning-bolt fingers, and long horns with lightning crackling between them.", special: "Flies, fierce hunter" },
+  petirretti: { name: "Petirretti", stages: NEW_STAGES.petirretti, build: i => buildPetirrettiPlayer(i), hp: [350, 525, 780, 1000], bite: [21, 32, 47, 60], size: "Medium", glide: true, sun: true, photoCarn: true, shop: "Fyraetia's Greenhouse",   /* Petra 2026-11-28: flower fairy, sold in the Greenhouse */
+    desc: "Petirretti, a little flower fairy that can't stop floating. A slim green stem body, a dress of glowing see-through petals, a flower hat with drooping pollen stamens, glowing ribbon wings and a tail with a tiny, very poisonous barb. It drinks sunlight and hunts too.", special: "Floats and glides, sunlight + hunts, poison tail" },
+  fyraetia: { name: "Fyraetia", stages: NEW_STAGES.fyraetia, build: i => buildFyraetiaPlayer(i), hp: [350, 525, 780, 1000], bite: [21, 32, 47, 60], size: "Medium", glide: true, sun: true, photoCarn: true, persona: true,   /* Petra's own persona: only Petra's account gets her (a gift from the server), never sold, never traded */
+    desc: "Fyraetia, keeper of the Greenhouse. A Petirretti like no other: periwinkle glowing petals and a glowing orb on her flower hat.", special: "Floats and glides, sunlight + hunts, poison tail" },
   zinxygu: { name: "Zinxygu", stages: NEW_STAGES.zinxygu, build: i => buildZinxyguPlayer(i), hp: [480, 720, 1080, 1360], bite: [36, 54, 78, 104], size: "Large", herb: true,
     desc: "Zinxygu, a gentle plant-eater in an original qilin style. Slim deer-like legs with gold cloven hooves and little flame tufts at the ankles, jade scales edged in gold, a pearl-cream belly, a mane of feather flames down its neck and antlers.", special: "Fast runner, eats plants" },
 };
@@ -43049,7 +43446,7 @@ function spawnHerd() { if (CR().swim || CR().size === "Colossal") return false; 
   if (!ok) return false; const n = 3 + (rnd() < 0.4 ? 1 : 0); HERD.cx = HERD.tx = x; HERD.cz = HERD.tz = z;
   for (let i = 0; i < n; i++) { const sex = rnd() < 0.5 ? "m" : "f", stage = i === 0 ? 3 : 2 - (i === n - 1 && rnd() < 0.5 ? 1 : 0);
     /* Petra 2026-11-18: a herd can be any mix of species (land creatures, not the giants) */
-    const pool = Object.keys(CREATURES).filter(k => !CREATURES[k].swim && CREATURES[k].size !== "Colossal" && !CREATURES[k].bright && !CREATURES[k].mission), kk = i === 0 ? KIND : pool[(rnd() * pool.length) | 0], K = CREATURES[kk];
+    const pool = Object.keys(CREATURES).filter(k => !CREATURES[k].swim && CREATURES[k].size !== "Colossal" && !CREATURES[k].bright && !CREATURES[k].mission && !CREATURES[k].shop && !CREATURES[k].persona), kk = i === 0 ? KIND : pool[(rnd() * pool.length) | 0], K = CREATURES[kk];
     const a = i / n * 6.28; HERD.pend.push({ sex, stage, kind: kk, look: (rnd() * 3) | 0, st: K.stages[stage], x: x + Math.cos(a) * 4, z: z + Math.sin(a) * 4, face: rnd() * 6.28, ox: Math.cos(a), oz: Math.sin(a), spd: 0, wait: rnd() * 3 }); }
   HERD.joined = false; return true; }
 /* Petra 2026-11-25 (random lag): building 3-4 creatures at once froze the game for up to 3 seconds. Now one herd member is built per frame, far away from you. */
@@ -43081,7 +43478,7 @@ function updateHerd(dt) { if (!started || player.dead) return;
 const J_KEY = "wildborn-journal";
 let JOURNAL = { animals: {}, lands: {}, weather: {}, events: {}, feats: {}, creatures: {} }; try { Object.assign(JOURNAL, JSON.parse(localStorage.getItem(J_KEY) || "{}")); } catch (e) {}
 const J_ALL = { animals: Object.keys(KINDS).map(k => KINDS[k].name), weather: ["Cloudy", "Rain", "Thunderstorm", "Fog", "Snow"], events: ["Meteor shower", "Wisp lights", "Aurora"],
-  feats: ["Built a nest", "Baby hatched", "Raised a baby", "Joined a herd", "Found a moon pool", "Became an Elder"], creatures: Object.keys(CREATURES).filter(k => !CREATURES[k].bright).map(k => CREATURES[k].name) };
+  feats: ["Built a nest", "Baby hatched", "Raised a baby", "Joined a herd", "Found a moon pool", "Became an Elder"], creatures: Object.keys(CREATURES).filter(k => !CREATURES[k].bright && !CREATURES[k].persona).map(k => CREATURES[k].name) };
 let jT = 0;
 function jnote(cat, label) { if (!label || JOURNAL[cat][label]) return; JOURNAL[cat][label] = 1; try { localStorage.setItem(J_KEY, JSON.stringify(JOURNAL)); } catch (e) {}
   if (cat !== "creatures") { toast("New journal entry: " + label, "Press J to open your field journal.", 3); earn(5); } }
@@ -43529,10 +43926,10 @@ function begin(fresh) { clearHerd(); HERD.cd = 25;
   toast("You hatched!", player.stage === 0 && player.growth < 1 ? "Find food and water to grow. Press H for help." : "Welcome back to the meadow.", 4.5);
   save(); lockMouse();
 }
-const WHO = { waviria: "<b>You are Waviria.</b> A water spirit: swim, walk, and fly through the air.", oakley: "<b>You are Oakley.</b> Petra's dog: a big, fluffy meat-eater.", stomiril: "<b>You are Stomiril.</b> A fierce storm dragon. Fly on your huge storm wings and hunt.", fipug: "<b>You are Fipug.</b> A tiny bug hunter. Hide in tall grass and pounce on bugs.", golizisa: "<b>You are Golizisa.</b> The Mimic. Stand still and you look like a Builder; strike when prey comes close.", lunyx: "<b>You are Lunyx.</b> A quick, slinky hunter of the meadows. Pounce on small prey.", grourir: "<b>You are Grourir.</b> A colossal gentle giant. You eat plants: hold <b>E</b> at bushes and trees.", ofisuvu: "<b>You are Ofisuvu.</b> A gentle sea grazer that lives only in water. You eat kelp: hold <b>E</b> at seaweed.", fahuli: "<b>You are Fahuli.</b> A small leafy sea dragon that eats sunlight. Rest in sunny shallow water to feed.", zinxygu: "<b>You are Zinxygu.</b> A gentle qilin-style plant-eater and a fast runner. Hold <b>E</b> at plants to eat.", limiki: "<b>You are Limiki.</b> The green sky serpent, a mission creature. Jump with <b>Space</b>, then press <b>Space</b> again in the air to fly. You eat leaves, fruit and flowers: hold <b>E</b> at a glowberry bush, so prey isn't scared of you.", limuku: "<b>You are Limuku.</b> The red sky serpent, a mission creature. Jump with <b>Space</b>, then press <b>Space</b> again in the air to fly. You hunt: click to bite, hold <b>E</b> to eat.", fylibae: "<b>You are Fylibae.</b> A tiny star spirit, a mission creature. Jump with <b>Space</b>, then press <b>Space</b> again to fly. You eat anything: hunt small prey or hold <b>E</b> at a glowberry bush. You see in the dark almost as well as by day.", bhakel: "<b>You are Bhakel.</b> The river lurker, a mission creature. At home on land and in water: swim in rivers and the sea (hold <b>Space</b> to rise, <b>C</b> to dive). Hide in the water and pounce on prey that comes to drink.", khilb: "<b>You are Khilb.</b> The ash tyrant, a mission creature and one of the strongest hunters in the wild. Click to bite, hold <b>E</b> to eat. Slow to turn, but almost nothing can stand up to you.", lumivuu: "<b>You are Lumivuu, the Moonbearer.</b> A Bright One: very rare, the shrine creature of Moonlit Meadow.", foluxia: "<b>You are Foluxia, the Lantern Fox.</b> A Bright One: very rare, the shrine creature of Glowcap Jungle.", amerta: "<b>You are Amerta, the Sun Coil.</b> A Bright One: very rare, the shrine creature of Amberdune Desert.", miratera: "<b>You are Miratera, the Veil of Water.</b> A Bright One: very rare, the shrine creature of Mirage Oasis.", vonaxi: "<b>You are Vonaxi, the Walking Mountain.</b> A Bright One: very rare, the shrine creature of Ashfall Isle.", heratitha: "<b>You are Heratitha, the Shimmer Wing.</b> A Bright One: very rare, the shrine creature of Steamvent Flats.", latizir: "<b>You are Latizir, the Canyon Runner.</b> A Bright One: very rare, the shrine creature of Redrock Canyons.", parelia: "<b>You are Parelia, the Pearl Mother.</b> A Bright One: very rare, the shrine creature of Tidepool Coast.", riluuta: "<b>You are Riluuta, the Deep Light.</b> A Bright One: very rare, the shrine creature of Kelp Deep.", myntisa: "<b>You are Myntisa, the Ice Blade.</b> A Bright One: very rare, the shrine creature of Shiverfall Glacier.", stolira: "<b>You are Stolira, the Giants&#39; Guard.</b> A Bright One: very rare, the shrine creature of Colossus Hollow.", astrylita: "<b>You are Astrylita, the Fallen Star.</b> A Bright One: very rare, the shrine creature of Glimmer Sea.", crytila: "<b>You are Crytila, the Crystal Song.</b> A Bright One: very rare, the shrine creature of Crystal Mountains.", yxiyna: "<b>You are a Yxiyna.</b> A shadow moth-cat: you look scary, but you are friendly. Jump with <b>Space</b>, then press <b>Space</b> again in the air to fly, and look up or down to climb or dive. You eat nectar, fruit and berries: hold <b>E</b> at a glowberry bush, so prey isn't scared of you. Stand still and your gold markings glow happily. Females are bigger and bite 20% harder.", yfiku: "<b>You are a Yfiku.</b> A snowy owl-lynx. You can't fly, but you glide: jump with <b>Space</b>, then press <b>Space</b> again in the air to spread your frost wings and glide far from high ground. You eat plants: hold <b>E</b> at a glowberry bush, and prey isn't scared of you. Your eyes are on the sides of your head, so stay watchful.", aphivi: "<b>You are an Aphivi.</b> A star wolf. Click to pounce on prey (a leaping attack that hits 1.5x harder) and hold <b>E</b> to eat. Your star freckles glow at night and you see well in the dark, so hunt after sunset.", lilivaba: "<b>You are a Lilivaba.</b> A masked feather fox. Jump with <b>Space</b>, then press <b>Space</b> again in the air to fly, and look up or down to climb or dive. Click prey to strike and hold <b>E</b> to eat. You hunt best at dusk: circle high, then drop onto prey.", yxae: "<b>You are a Yxae.</b> A sweet-looking deer that hunts. Press <b>Q</b> to Bloom: your face opens into a flower jaw and prey close in front of you freezes for a few seconds. Then click to bite and hold <b>E</b> to eat. Bloom needs time to recharge. You're fast, so chase down what you can't freeze. Your claws let you climb: walk into a tree or a rock to run straight up it, and in a burrow or cave press <b>Space</b> to grab the ceiling and walk upside down.", lumil: "<b>You are a Lumil.</b> A tiny lantern bat. Jump with <b>Space</b>, then press <b>Space</b> again in the air to fly: hold <b>Space</b> to climb and <b>C</b> to sink. You eat anything: bite small prey or hold <b>E</b> at a glowberry bush. At night, stay still on the ground and your tail lantern glows over your head as a lure. You see in the dark better than anyone.", qyxovluu: "<b>You are a Qyxovluu.</b> A tiny swimmer at home on land and in water. Swim in the river and the sea (hold <b>Space</b> to rise, <b>C</b> to dive) and float on your back when you stop. You eat plants: hold <b>E</b> at a glowberry bush, and prey isn't scared of you. You're small and fragile, so stay near water to escape hunters.", ifidaki: "<b>You are an Ifidaki.</b> A huge hawk-winged hunter. Jump with <b>Space</b>, then press <b>Space</b> again in the air to fly: hold <b>Space</b> to climb and <b>C</b> to sink. Click prey to strike and hold <b>E</b> to eat. Your six eyes see well at night.", ypyci: "<b>You are a Ypyci.</b> You live on sunlight, not food: in daylight your <b>Sunlight</b> bar fills, fastest when you sunbathe with <b>U</b> (your leaves glow). At night and in burrows it slowly drains. You still need to drink. Quick on your feet, so run from hunters.", ylixilb: "<b>You are a Ylixilb.</b> A colossal dark deer. Eat berries from bushes, or click prey to bite it with your fangs and hold <b>E</b> to eat. Your bite is the strongest in the world, but you are slow. You are too big for burrows: sleep out in the open.", yuibic: "<b>You are a Yuibic.</b> A star salamander, at home on land and in water. Swim in the river and the sea (hold <b>Space</b> to rise, <b>C</b> to dive) and hunt small prey.", vrikuu: "<b>You are a Vrikuu.</b> A bamboo stick bug that lives on sunlight, not food: stand in daylight to fill your <b>Sunlight</b> bar. Very fast, and you can run straight up trees.", vaygiu: "<b>You are a Vaygiu.</b> A reef-backed eel whale. In daylight your coral drinks sunlight, and you also hunt: attack to make your anemones sting. Swim in the river and the sea (hold <b>Space</b> to rise, <b>C</b> to dive).", gyura: "<b>You are a Gyura.</b> A frost grazer that eats plants: hold <b>E</b> at a glowberry bush to eat, and prey isn't scared of you. You're one of the fastest runners, so gallop away from hunters.",
+const WHO = { waviria: "<b>You are Waviria.</b> A water spirit: swim, walk, and fly through the air.", petirretti: "<b>You are a Petirretti.</b> A floating flower fairy: glide on your petal arms, soak up sunlight and sting with your poison tail.", fyraetia: "<b>You are Fyraetia.</b> Keeper of the Greenhouse, floating on glowing periwinkle petals.", oakley: "<b>You are Oakley.</b> Petra's dog: a big, fluffy meat-eater.", stomiril: "<b>You are Stomiril.</b> A fierce storm dragon. Fly on your huge storm wings and hunt.", fipug: "<b>You are Fipug.</b> A tiny bug hunter. Hide in tall grass and pounce on bugs.", golizisa: "<b>You are Golizisa.</b> The Mimic. Stand still and you look like a Builder; strike when prey comes close.", lunyx: "<b>You are Lunyx.</b> A quick, slinky hunter of the meadows. Pounce on small prey.", grourir: "<b>You are Grourir.</b> A colossal gentle giant. You eat plants: hold <b>E</b> at bushes and trees.", ofisuvu: "<b>You are Ofisuvu.</b> A gentle sea grazer that lives only in water. You eat kelp: hold <b>E</b> at seaweed.", fahuli: "<b>You are Fahuli.</b> A small leafy sea dragon that eats sunlight. Rest in sunny shallow water to feed.", zinxygu: "<b>You are Zinxygu.</b> A gentle qilin-style plant-eater and a fast runner. Hold <b>E</b> at plants to eat.", limiki: "<b>You are Limiki.</b> The green sky serpent, a mission creature. Jump with <b>Space</b>, then press <b>Space</b> again in the air to fly. You eat leaves, fruit and flowers: hold <b>E</b> at a glowberry bush, so prey isn't scared of you.", limuku: "<b>You are Limuku.</b> The red sky serpent, a mission creature. Jump with <b>Space</b>, then press <b>Space</b> again in the air to fly. You hunt: click to bite, hold <b>E</b> to eat.", fylibae: "<b>You are Fylibae.</b> A tiny star spirit, a mission creature. Jump with <b>Space</b>, then press <b>Space</b> again to fly. You eat anything: hunt small prey or hold <b>E</b> at a glowberry bush. You see in the dark almost as well as by day.", bhakel: "<b>You are Bhakel.</b> The river lurker, a mission creature. At home on land and in water: swim in rivers and the sea (hold <b>Space</b> to rise, <b>C</b> to dive). Hide in the water and pounce on prey that comes to drink.", khilb: "<b>You are Khilb.</b> The ash tyrant, a mission creature and one of the strongest hunters in the wild. Click to bite, hold <b>E</b> to eat. Slow to turn, but almost nothing can stand up to you.", lumivuu: "<b>You are Lumivuu, the Moonbearer.</b> A Bright One: very rare, the shrine creature of Moonlit Meadow.", foluxia: "<b>You are Foluxia, the Lantern Fox.</b> A Bright One: very rare, the shrine creature of Glowcap Jungle.", amerta: "<b>You are Amerta, the Sun Coil.</b> A Bright One: very rare, the shrine creature of Amberdune Desert.", miratera: "<b>You are Miratera, the Veil of Water.</b> A Bright One: very rare, the shrine creature of Mirage Oasis.", vonaxi: "<b>You are Vonaxi, the Walking Mountain.</b> A Bright One: very rare, the shrine creature of Ashfall Isle.", heratitha: "<b>You are Heratitha, the Shimmer Wing.</b> A Bright One: very rare, the shrine creature of Steamvent Flats.", latizir: "<b>You are Latizir, the Canyon Runner.</b> A Bright One: very rare, the shrine creature of Redrock Canyons.", parelia: "<b>You are Parelia, the Pearl Mother.</b> A Bright One: very rare, the shrine creature of Tidepool Coast.", riluuta: "<b>You are Riluuta, the Deep Light.</b> A Bright One: very rare, the shrine creature of Kelp Deep.", myntisa: "<b>You are Myntisa, the Ice Blade.</b> A Bright One: very rare, the shrine creature of Shiverfall Glacier.", stolira: "<b>You are Stolira, the Giants&#39; Guard.</b> A Bright One: very rare, the shrine creature of Colossus Hollow.", astrylita: "<b>You are Astrylita, the Fallen Star.</b> A Bright One: very rare, the shrine creature of Glimmer Sea.", crytila: "<b>You are Crytila, the Crystal Song.</b> A Bright One: very rare, the shrine creature of Crystal Mountains.", yxiyna: "<b>You are a Yxiyna.</b> A shadow moth-cat: you look scary, but you are friendly. Jump with <b>Space</b>, then press <b>Space</b> again in the air to fly, and look up or down to climb or dive. You eat nectar, fruit and berries: hold <b>E</b> at a glowberry bush, so prey isn't scared of you. Stand still and your gold markings glow happily. Females are bigger and bite 20% harder.", yfiku: "<b>You are a Yfiku.</b> A snowy owl-lynx. You can't fly, but you glide: jump with <b>Space</b>, then press <b>Space</b> again in the air to spread your frost wings and glide far from high ground. You eat plants: hold <b>E</b> at a glowberry bush, and prey isn't scared of you. Your eyes are on the sides of your head, so stay watchful.", aphivi: "<b>You are an Aphivi.</b> A star wolf. Click to pounce on prey (a leaping attack that hits 1.5x harder) and hold <b>E</b> to eat. Your star freckles glow at night and you see well in the dark, so hunt after sunset.", lilivaba: "<b>You are a Lilivaba.</b> A masked feather fox that eats meat and glowberries. Jump with <b>Space</b>, then press <b>Space</b> again in the air to fly, and look up or down to climb or dive. Click prey to strike and hold <b>E</b> to eat. You hunt best at dusk: circle high, then drop onto prey.", yxae: "<b>You are a Yxae.</b> A sweet-looking deer that hunts. Press <b>Q</b> to Bloom: your face opens into a flower jaw and prey close in front of you freezes for a few seconds. Then click to bite and hold <b>E</b> to eat. Bloom needs time to recharge. You also feed on sunlight: sit in the sun with <b>X</b> to soak it up. You're fast, so chase down what you can't freeze. Your claws let you climb: walk into a tree or a rock to run straight up it, and in a burrow or cave press <b>Space</b> to grab the ceiling and walk upside down.", lumil: "<b>You are a Lumil.</b> A tiny lantern bat. Jump with <b>Space</b>, then press <b>Space</b> again in the air to fly: hold <b>Space</b> to climb and <b>C</b> to sink. You eat anything: bite small prey or hold <b>E</b> at a glowberry bush. At night, stay still on the ground and your tail lantern glows over your head as a lure. You see in the dark better than anyone.", qyxovluu: "<b>You are a Qyxovluu.</b> A tiny swimmer at home on land and in water. Swim in the river and the sea (hold <b>Space</b> to rise, <b>C</b> to dive) and float on your back when you stop. You eat plants: hold <b>E</b> at a glowberry bush, and prey isn't scared of you. You're small and fragile, so stay near water to escape hunters.", ifidaki: "<b>You are an Ifidaki.</b> A huge hawk-winged hunter. Jump with <b>Space</b>, then press <b>Space</b> again in the air to fly: hold <b>Space</b> to climb and <b>C</b> to sink. Click prey to strike and hold <b>E</b> to eat. Your six eyes see well at night.", ypyci: "<b>You are a Ypyci.</b> You live on sunlight, not food: in daylight your <b>Sunlight</b> bar fills, fastest when you sunbathe with <b>U</b> (your leaves glow). At night and in burrows it slowly drains. You still need to drink. Quick on your feet, so run from hunters.", ylixilb: "<b>You are a Ylixilb.</b> A colossal dark deer. Eat berries from bushes, or click prey to bite it with your fangs and hold <b>E</b> to eat. Your bite is the strongest in the world, but you are slow. You are too big for burrows: sleep out in the open.", yuibic: "<b>You are a Yuibic.</b> A star salamander, at home on land and in water. Swim in the river and the sea (hold <b>Space</b> to rise, <b>C</b> to dive) and hunt small prey or eat water plants.", vrikuu: "<b>You are a Vrikuu.</b> A bamboo stick bug that lives on sunlight, not food: stand in daylight to fill your <b>Sunlight</b> bar. Very fast, and you can run straight up trees.", vaygiu: "<b>You are a Vaygiu.</b> A reef-backed eel whale. In daylight your coral drinks sunlight, and you also hunt: attack to make your anemones sting. Swim in the river and the sea (hold <b>Space</b> to rise, <b>C</b> to dive).", gyura: "<b>You are a Gyura.</b> A frost grazer that eats plants: hold <b>E</b> at a glowberry bush to eat, and prey isn't scared of you. You're one of the fastest runners, so gallop away from hunters.",
   lykuu: "<b>You are a Lykuu.</b> A fluffy moth that eats plants: hold <b>E</b> at a glowberry bush to eat. Jump and press <b>Space</b> in the air to fly, <b>C</b> to sink.",
   viluv: "<b>You are a Viluv.</b> A starry panther that hunts. Stand still for a few seconds and you fade almost invisible, then pounce with <b>Click</b> for a 1.5x bite.",
-  uqisa: "<b>You are an Uqisa.</b> A scaled seal-otter. Swim in the river and the sea (hold <b>Space</b> to rise, <b>C</b> to dive) and hunt. Your <b>Wetness</b> drops on land, so don't stay out of the water too long.",
+  uqisa: "<b>You are an Uqisa.</b> A scaled seal-otter. Swim in the river and the sea (hold <b>Space</b> to rise, <b>C</b> to dive) and hunt. Eat fish or water plants. Your <b>Wetness</b> drops on land, so don't stay out of the water too long.",
   ulysiqa: "<b>You are an Ulysiqa.</b> A see-through jelly-ray that lives on sunlight, not food: in daylight your <b>Sunlight</b> bar fills. Jump and press <b>Space</b> in the air to fly, <b>C</b> to sink.",
   vesper: "<b>You are a Sibure.</b> Eat, drink and stay safe to grow from a tiny Hatchling into a huge Elder with three glowing tails.",
   ember: "<b>You are an Kjbi.</b> You eat plants, not meat: hold <b>E</b> at a glowberry bush to eat (berries grow back), and prey animals aren't scared of you. Small and fragile, but you can fly: jump with <b>Space</b>, then press <b>Space</b> again in the air. Hold <b>Space</b> to rise and <b>C</b> to sink; touch the ground to land. Click while flying to swoop and bite. Walk into a tree trunk to climb it: <b>W/S</b> up and down, <b>A/D</b> around, <b>Space</b> to jump off.",
@@ -43553,8 +43950,8 @@ function readSlot(n) { try { return JSON.parse(localStorage.getItem(slotKey(n)) 
 function useSlot(n, kind) { SLOT = n; setKind(kind); SAVE_KEY = slotKey(n);
   Object.assign(player, { x: startSpot().x, z: startSpot().z, face: -1.2, stage: 0, growth: 0, food: 80, water: 75, hp: 0, bed: null, home: null, look: { c: 0, p: 0 }, sex: "f", nestMat: 0, baby: null, babyHint: false }); tod = 0.79;
   resumed = load(); setStage(player.stage); if (!resumed) player.hp = maxHp(); placeFromSave(); applyKindUI(); }
-const SAY = { waviria: "wah-VEER-ee-ah", oakley: "OAK-lee", stomiril: "STOM-ih-ril", fipug: "FEE-pug", golizisa: "goh-lih-ZEE-sah", lunyx: "LOO-niks", grourir: "groo-REER", ofisuvu: "oh-fih-SOO-voo", fahuli: "fah-HOO-lee", zinxygu: "zin-ZEE-goo", limiki: "lih-MEE-kee", limuku: "lih-MOO-koo", fylibae: "fih-LEE-bay", bhakel: "BAH-kel", khilb: "KILB", lumivuu: "LOO-mee-voo", foluxia: "foh-LUKS-ee-ah", amerta: "ah-MER-tah", miratera: "meer-ah-TEH-rah", vonaxi: "voh-NAK-see", heratitha: "heh-RAH-tee-thah", latizir: "LAH-tee-zeer", parelia: "pah-REH-lee-ah", riluuta: "ree-LOO-tah", myntisa: "min-TEE-sah", stolira: "stoh-LEER-ah", astrylita: "ah-stree-LEE-tah", crytila: "krih-TEE-lah", yxiyna: "ZINKS-ih-goo", yfiku: "ih-FEE-koo", aphivi: "ah-FEE-vee", lilivaba: "LIL-ee-VAH-bah", yxae: "IK-say", lumil: "LOO-mil", qyxovluu: "kix-OHV-loo", ifidaki: "ih-FID-ah-kee", ypyci: "IP-ih-see", ylixilb: "YIL-ix-ilb", yuibic: "YOO-ih-bik", vrikuu: "VREE-koo", vaygiu: "VAY-gee-oo", gyura: "GHEE-oo-rah", lykuu: "LE-koo", viluv: "VIL-uv", uqisa: "oo-KEE-sah", ulysiqa: "oo-lih-SEE-kah", vesper: "SIH-bur-ray", ember: "KE-bee", murk: "deh-JINK", solv: "vee-BOH-fee", exil: "ex-ILL-ee-el", afyx: "A-fix", byvei: "bih-VAY", pib: "pih-BOOJ-wed" };   /* Petra: show how to say every name */
-const SPD = { waviria: "Swims, walks and flies", oakley: "Very fast when he wants to be", stomiril: "Strong flyer", fipug: "Tiny and jumpy", golizisa: "Sudden sprinter", lunyx: "Quick and slinky", grourir: "Slow, huge strides", ofisuvu: "Steady swimmer", fahuli: "Slow drifting swimmer", zinxygu: "Fast, graceful runner", limiki: "Graceful flyer", limuku: "Fast flyer", fylibae: "Quick little flyer", bhakel: "Fast swimmer, strong runner", khilb: "Slow but unstoppable", lumivuu: "Swift and light", foluxia: "Quick fox", amerta: "Slow but huge", miratera: "Fast runner", vonaxi: "Slow and heavy", heratitha: "Rides the steam", latizir: "Very fast", parelia: "Steady walker, good swimmer", riluuta: "Graceful swimmer", myntisa: "Fast flyer", stolira: "Slow giant", astrylita: "Drifting swimmer", crytila: "Fast flyer", yxiyna: "Fluttering flyer", yfiku: "Quick, long glides", aphivi: "Fast, silent runner", lilivaba: "Graceful flyer, quick on foot", yxae: "Fast hunter", lumil: "Fast flyer, slow walker", qyxovluu: "Fast swimmer, slow on land", ifidaki: "Huge, fast flyer", ypyci: "Quick runner", ylixilb: "Slow giant", yuibic: "Quick swimmer", vrikuu: "Very fast runner", vaygiu: "Strong swimmer, slow on land", gyura: "Very fast runner", lykuu: "Gentle flyer", viluv: "Fast hunter", uqisa: "Fast swimmer", ulysiqa: "Slow, floaty flyer", afyx: "Slow, huge flyer", vesper: "Fast runner", ember: "Fastest flyer", murk: "Quick", solv: "Fastest runner", exil: "Fast swimmer", byvei: "Fast swimmer, quick runner", pib: "Very slow giant" };
+const SAY = { fyraetia: "fy-RAY-tee-uh", petirretti: "peh-tih-RET-ee", waviria: "wah-VEER-ee-ah", oakley: "OAK-lee", stomiril: "STOM-ih-ril", fipug: "FEE-pug", golizisa: "goh-lih-ZEE-sah", lunyx: "LOO-niks", grourir: "groo-REER", ofisuvu: "oh-fih-SOO-voo", fahuli: "fah-HOO-lee", zinxygu: "zin-ZEE-goo", limiki: "lih-MEE-kee", limuku: "lih-MOO-koo", fylibae: "fih-LEE-bay", bhakel: "BAH-kel", khilb: "KILB", lumivuu: "LOO-mee-voo", foluxia: "foh-LUKS-ee-ah", amerta: "ah-MER-tah", miratera: "meer-ah-TEH-rah", vonaxi: "voh-NAK-see", heratitha: "heh-RAH-tee-thah", latizir: "LAH-tee-zeer", parelia: "pah-REH-lee-ah", riluuta: "ree-LOO-tah", myntisa: "min-TEE-sah", stolira: "stoh-LEER-ah", astrylita: "ah-stree-LEE-tah", crytila: "krih-TEE-lah", yxiyna: "ZINKS-ih-goo", yfiku: "ih-FEE-koo", aphivi: "ah-FEE-vee", lilivaba: "LIL-ee-VAH-bah", yxae: "IK-say", lumil: "LOO-mil", qyxovluu: "kix-OHV-loo", ifidaki: "ih-FID-ah-kee", ypyci: "IP-ih-see", ylixilb: "YIL-ix-ilb", yuibic: "YOO-ih-bik", vrikuu: "VREE-koo", vaygiu: "VAY-gee-oo", gyura: "GHEE-oo-rah", lykuu: "LE-koo", viluv: "VIL-uv", uqisa: "oo-KEE-sah", ulysiqa: "oo-lih-SEE-kah", vesper: "SIH-bur-ray", ember: "KE-bee", murk: "deh-JINK", solv: "vee-BOH-fee", exil: "ex-ILL-ee-el", afyx: "A-fix", byvei: "bih-VAY", pib: "pih-BOOJ-wed" };   /* Petra: show how to say every name */
+const SPD = { petirretti: "Floats and glides", fyraetia: "Floats and glides", waviria: "Swims, walks and flies", oakley: "Very fast when he wants to be", stomiril: "Strong flyer", fipug: "Tiny and jumpy", golizisa: "Sudden sprinter", lunyx: "Quick and slinky", grourir: "Slow, huge strides", ofisuvu: "Steady swimmer", fahuli: "Slow drifting swimmer", zinxygu: "Fast, graceful runner", limiki: "Graceful flyer", limuku: "Fast flyer", fylibae: "Quick little flyer", bhakel: "Fast swimmer, strong runner", khilb: "Slow but unstoppable", lumivuu: "Swift and light", foluxia: "Quick fox", amerta: "Slow but huge", miratera: "Fast runner", vonaxi: "Slow and heavy", heratitha: "Rides the steam", latizir: "Very fast", parelia: "Steady walker, good swimmer", riluuta: "Graceful swimmer", myntisa: "Fast flyer", stolira: "Slow giant", astrylita: "Drifting swimmer", crytila: "Fast flyer", yxiyna: "Fluttering flyer", yfiku: "Quick, long glides", aphivi: "Fast, silent runner", lilivaba: "Graceful flyer, quick on foot", yxae: "Fast hunter", lumil: "Fast flyer, slow walker", qyxovluu: "Fast swimmer, slow on land", ifidaki: "Huge, fast flyer", ypyci: "Quick runner", ylixilb: "Slow giant", yuibic: "Quick swimmer", vrikuu: "Very fast runner", vaygiu: "Strong swimmer, slow on land", gyura: "Very fast runner", lykuu: "Gentle flyer", viluv: "Fast hunter", uqisa: "Fast swimmer", ulysiqa: "Slow, floaty flyer", afyx: "Slow, huge flyer", vesper: "Fast runner", ember: "Fastest flyer", murk: "Quick", solv: "Fastest runner", exil: "Fast swimmer", byvei: "Fast swimmer, quick runner", pib: "Very slow giant" };
 let delArm = -1;
 /* ---------- egg shop (Petra): eggs by group, not rarity; better groups cost more. Sibure and Vibofi are free. ---------- */
 const FREE = ["vesper", "solv"];
@@ -43575,7 +43972,7 @@ saveCoins();
 const showCoins = () => { const t = coins + (coins === 1 ? " coin" : " coins"); $("coinTxt").textContent = t; $("coinHud").textContent = t; };
 function earn(n) { if (!n) return; coins += n; saveCoins(); showCoins(); const el = $("coinHud"); el.textContent = "+" + n + "  ·  " + coins + " coins"; clearTimeout(earn.t); earn.t = setTimeout(showCoins, 1800); }
 const eggOf = k => EGGS.filter(e => e.kinds.includes(k)).map(e => e.name);
-const lockTxt = k => { const c = CREATURES[k]; return c.mission ? "Mission: " + c.mission : c.bright ? "Locked" : "Locked: " + eggOf(k).join(" or "); };
+const lockTxt = k => { const c = CREATURES[k]; return c.mission ? "Mission: " + c.mission : c.shop ? "Locked: sold in " + c.shop : c.bright || c.persona ? "Locked" : "Locked: " + eggOf(k).join(" or "); };
 function showShop() { $("slotView").hidden = true; $("pickView").hidden = true; $("shopView").hidden = false; $("shopMsg").textContent = ""; renderShop(); }
 function renderShop() { showCoins();
   $("eggs").innerHTML = EGGS.map(e => '<div class="egg"><div class="shell" style="background:' + e.col + '"></div><div class="en">' + e.name + '</div><div class="ek">Can hatch: ' + e.kinds.map(k => '<b>' + CREATURES[k].name + '</b>' + (owned.includes(k) ? ' <i>(have it)</i>' : '')).join(", ") + '</div>'
@@ -43624,8 +44021,8 @@ const META = {
   ypyci: { diet: "Sunlight", hab: "Land", traits: ["Sun feeding"] },
   qyxovluu: { diet: "Plants", hab: "Semi-aquatic", traits: ["Semi-aquatic"] },
   lumil: { diet: "Omnivore", hab: "Flyer", traits: ["Fly", "Omnivore"] },
-  yxae: { diet: "Meat", hab: "Land", traits: ["Bloom", "Wall walking", "Ceiling walking"] },
-  lilivaba: { diet: "Meat", hab: "Land", traits: ["Fly"] },
+  yxae: { diet: "Photo-carnivore", hab: "Land", traits: ["Bloom", "Sun feeding", "Hunts", "Wall walking", "Ceiling walking"] },
+  lilivaba: { diet: "Omnivore", hab: "Land", traits: ["Fly", "Omnivore"] },
   aphivi: { diet: "Meat", hab: "Land", traits: ["Pounce"] },
   yfiku: { diet: "Plants", hab: "Land", traits: ["Glide"] },
   limiki: { diet: "Plants", hab: "Flyer", traits: ["Fly", "Mission creature"] },
@@ -43645,9 +44042,9 @@ const META = {
   gyura:  { diet: "Plants",   hab: "Land",    traits: ["Fast runner"] },
   lykuu:  { diet: "Plants",   hab: "Flyer",   traits: ["Fly"] },
   viluv:  { diet: "Meat",     hab: "Land",    traits: ["Pounce", "Fade"] },
-  uqisa:  { diet: "Meat",     hab: "Aquatic", traits: ["Swim"] },
+  uqisa:  { diet: "Omnivore", hab: "Aquatic", traits: ["Swim", "Omnivore"] },
   ulysiqa:{ diet: "Sunlight", hab: "Flyer",   traits: ["Fly", "Sun feeding"] },
-  yuibic: { diet: "Meat",     hab: "Semi-aquatic", traits: ["Semi-aquatic"] },
+  yuibic: { diet: "Omnivore", hab: "Semi-aquatic", traits: ["Semi-aquatic", "Omnivore"] },
   vrikuu: { diet: "Sunlight", hab: "Land",    traits: ["Fast runner", "Wall walking", "Sun feeding"] },
   vaygiu: { diet: "Photo-carnivore", hab: "Aquatic", traits: ["Swim", "Sun feeding", "Hunts"] },
   fipug:  { diet: "Meat",     hab: "Land",    traits: ["Big jumper", "Hunts bugs"] },
@@ -43659,6 +44056,8 @@ const META = {
   zinxygu: { diet: "Plants",  hab: "Land",    traits: ["Fast runner"] },
   waviria: { diet: "Plants",  hab: "All terrain", traits: ["Swim", "Fly"] },
   oakley:  { diet: "Meat",    hab: "Land",    traits: ["Sleeps curled up"] },
+  petirretti: { diet: "Photo-carnivore", hab: "Land", traits: ["Glide", "Sun feeding", "Hunts", "Floats"] },
+  fyraetia: { diet: "Photo-carnivore", hab: "Land", traits: ["Glide", "Sun feeding", "Hunts", "Floats"] },
   stomiril: { diet: "Meat",   hab: "Flyer",   traits: ["Fly"] } };
 const TRAIT_INFO = { "Bright One": "One of the thirteen Bright Ones, very rare.", "Fast runner": "Gallops faster than almost anything.", "Bloom": "Press Q: the face opens into a flower jaw and prey close in front freezes for a few seconds. Recharges in 12 seconds.", "Fade": "Stand still for a few seconds and the body fades almost invisible, only the stars and eyes stay.", "Hunts": "Also hunts prey and eats meat.", "Colossal": "Enormous health and damage, very slow, steps over trees, too big for burrows.", "Semi-aquatic": "Swims fast underwater and walks well on land. Never dries out.", "Omnivore": "Eats anything: hunt prey or pick glowberries (hold E at a bush).", "Glide": "Can't climb, but sinks slowly and travels far from high ground.", "Sun feeding": "Eats sunlight instead of food.", "Fly": "Free flight: Space to climb, C to sink.", "Swim": "Fast underwater, slow on land, dries out out of water.", "Tentacle strike": "Barbed tentacles shoot out on every attack.", "Melt into ground": "Slides hidden under the ground, then bursts up to attack.", "Night armor": "Takes less damage at night.", "Pounce": "A leaping attack that hits 1.5x harder than a bite.", "Wall walking": "Walks straight up tree trunks and around them. Jump off with Space.", "Ceiling walking": "In a burrow or a cave, press Space to grab the ceiling and walk upside down on it. Space again drops down.", "Strong females": "In this species the female is bigger, fancier and bites 20% harder than the male." };
 const THUMB = {};
@@ -43691,7 +44090,7 @@ function showPick(n) { stopSpin(); pickSlot = n; $("slotView").hidden = true; $(
   opt("fSize", SIZE_TIERS); opt("fDiet", ["Meat", "Plants", "Omnivore", "Sunlight", "Photo-carnivore"]); opt("fHab", ["Land", "Aquatic", "Semi-aquatic", "Flyer"]);
   ["fText", "fSize", "fDiet", "fHab"].forEach(id => { $(id).oninput = renderPicks; }); renderPicks(); }
 function renderPicks() { const q = $("fText").value.trim().toLowerCase(), fs = $("fSize").value, fd = $("fDiet").value, fh = $("fHab").value;
-  const ks = Object.keys(CREATURES).filter(k => { const c = CREATURES[k], m = META[k] || {}; if (c.bright && !owned.includes(k)) return false;   /* Petra: the Bright Ones are a secret until you have earned one */ const hay = (c.name + " " + c.desc + " " + c.size + " " + m.diet + " " + m.hab + " " + (m.traits || []).join(" ")).toLowerCase();
+  const ks = Object.keys(CREATURES).filter(k => { const c = CREATURES[k], m = META[k] || {}; if ((c.bright || c.persona) && !owned.includes(k)) return false;   /* Petra: the Bright Ones are a secret until you have earned one */ const hay = (c.name + " " + c.desc + " " + c.size + " " + m.diet + " " + m.hab + " " + (m.traits || []).join(" ")).toLowerCase();
     return (!q || hay.includes(q)) && (!fs || c.size === fs) && (!fd || m.diet === fd) && (!fh || m.hab === fh); }).sort((a, b) => SIZE_TIERS.indexOf(CREATURES[a].size) - SIZE_TIERS.indexOf(CREATURES[b].size));
   $("picks").innerHTML = ks.length ? ks.map(k => { const c = CREATURES[k], m = META[k] || {};
     return '<div class="pick' + (owned.includes(k) ? '' : ' locked') + '" data-k="' + k + '"><div class="pimg" data-k="' + k + '"></div><div class="pn">' + c.name + '</div>' + (owned.includes(k) ? '' : '<div class="lock">' + lockTxt(k) + '</div>') + '<div class="ps"><span>' + c.size + '</span><span>' + m.diet + '</span><span>' + m.hab + '</span></div></div>'; }).join("") : '<p class="none">No creatures match. Try clearing a filter.</p>';
@@ -43700,12 +44099,12 @@ function renderPicks() { const q = $("fText").value.trim().toLowerCase(), fs = $
   const todo = [...document.querySelectorAll("#picks .pimg")]; (function next() { const el = todo.shift(); if (!el) return; const u = thumbOf(el.dataset.k); if (u) el.style.backgroundImage = "url(" + u + ")"; setTimeout(next, 0); })(); }
 let pickSex = "f";
 function showDetail(k) { const c = CREATURES[k], m = META[k] || {}; pickLook = { c: 0, p: 0 }; pickSex = "f"; $("pickFind").hidden = true; $("pickDetail").hidden = false;
-  $("pickDetail").innerHTML = '<div class="dimg" id="dSpin"></div><div class="dn">' + c.name + '</div>' + (SAY[k] ? '<div class="say">Say it: <b>' + SAY[k] + '</b></div>' : '') + '<h3>Female or male</h3><div class="lookRow sexRow"><button class="pt on" data-sx="f">\u2640 Female</button><button class="pt" data-sx="m">\u2642 Male</button></div><p class="sexNote">Males are a bit bigger with small extra details, and hit 10% harder. Only females can lay eggs and raise a baby.</p>' + (owned.includes(k) ? lookPickerHTML(pickLook) : '') + '<div class="drow">' + (owned.includes(k) ? '<button id="dPlay">Play as ' + c.name + '</button>' : (c.mission || c.bright ? '<button id="dShop">' + lockTxt(k) + (c.mission ? ' (press J, then Missions)' : '') + '</button>' : '<button id="dShop">Locked: get it from the ' + eggOf(k).join(" or ") + '</button>')) + '<button id="dBack" class="ghost">Back to search</button></div>' + '<div class="ps"><span>' + c.size + '</span><span>' + m.diet + '</span><span>' + m.hab + '</span><span>' + SPD[k] + '</span></div><p class="pd">' + c.desc + '</p>'
+  $("pickDetail").innerHTML = '<div class="dimg" id="dSpin"></div><div class="dn">' + c.name + '</div>' + (SAY[k] ? '<div class="say">Say it: <b>' + SAY[k] + '</b></div>' : '') + '<h3>Female or male</h3><div class="lookRow sexRow"><button class="pt on" data-sx="f">\u2640 Female</button><button class="pt" data-sx="m">\u2642 Male</button></div><p class="sexNote">Males are a bit bigger with small extra details, and hit 10% harder. Only females can lay eggs and raise a baby.</p>' + (owned.includes(k) ? lookPickerHTML(pickLook) : '') + '<div class="drow">' + (owned.includes(k) ? '<button id="dPlay">Play as ' + c.name + '</button>' : (c.mission || c.bright || c.shop || c.persona ? '<button id="dShop">' + lockTxt(k) + (c.mission ? ' (press J, then Missions)' : '') + '</button>' : '<button id="dShop">Locked: get it from the ' + eggOf(k).join(" or ") + '</button>')) + '<button id="dBack" class="ghost">Back to search</button></div>' + '<div class="ps"><span>' + c.size + '</span><span>' + m.diet + '</span><span>' + m.hab + '</span><span>' + SPD[k] + '</span></div><p class="pd">' + c.desc + '</p>'
     + '<h3>Special ability</h3><p class="say"><b>' + (c.special || '') + '</b>' + (KEYS[k] ? '. How:' + KEYS[k] : '') + '</p><h3>Abilities</h3><ul class="traits">' + (m.traits || []).map(t => '<li><b>' + t + '</b>' + (TRAIT_INFO[t] ? ': ' + TRAIT_INFO[t] : '') + '</li>').join("") + '</ul>'
     + '<h3>Stats (adult)</h3><div class="ps"><span>Health <b>' + c.hp[2] + '</b></span><span>Bite <b>' + c.bite[2] + '</b></span><span>Run <b>' + c.stages[2].run + '</b></span>' + '<span>Night vision <b>' + (NIGHT_VISION[k] || 30) + '/100</b></span><span>Stamina <b>' + (STAMINA[k] || 70) + '</b></span>' + (c.stages[2].swim ? '<span>Swim <b>' + c.stages[2].swim + '</b></span>' : '') + '</div>';
   if ($("dPlay")) $("dPlay").onclick = () => { stopSpin(); useSlot(pickSlot, k); player.look = { c: pickLook.c, p: pickLook.p }; player.sex = pickSex; begin(true); };
   document.querySelectorAll("[data-sx]").forEach(b => b.onclick = () => { pickSex = b.dataset.sx; document.querySelectorAll("[data-sx]").forEach(x => x.classList.toggle("on", x.dataset.sx === pickSex)); spinPreview(k, $("dSpin")); });
-  document.querySelectorAll("[data-lc],[data-lp]").forEach(b => b.onclick = () => { if (b.dataset.lc != null) pickLook.c = +b.dataset.lc; else pickLook.p = +b.dataset.lp; document.querySelectorAll("[data-lc]").forEach(x => x.classList.toggle("on", +x.dataset.lc === pickLook.c)); document.querySelectorAll("[data-lp]").forEach(x => x.classList.toggle("on", +x.dataset.lp === pickLook.p)); setLook(spinApi, pickLook); }); if ($("dShop") && !c.mission && !c.bright) $("dShop").onclick = () => { stopSpin(); showShop(); }; $("dBack").onclick = () => { stopSpin(); $("pickDetail").hidden = true; $("pickFind").hidden = false; }; spinPreview(k, $("dSpin")); }
+  document.querySelectorAll("[data-lc],[data-lp]").forEach(b => b.onclick = () => { if (b.dataset.lc != null) pickLook.c = +b.dataset.lc; else pickLook.p = +b.dataset.lp; document.querySelectorAll("[data-lc]").forEach(x => x.classList.toggle("on", +x.dataset.lc === pickLook.c)); document.querySelectorAll("[data-lp]").forEach(x => x.classList.toggle("on", +x.dataset.lp === pickLook.p)); setLook(spinApi, pickLook); }); if ($("dShop") && !c.mission && !c.bright && !c.shop && !c.persona) $("dShop").onclick = () => { stopSpin(); showShop(); }; $("dBack").onclick = () => { stopSpin(); $("pickDetail").hidden = true; $("pickFind").hidden = false; }; spinPreview(k, $("dSpin")); }
 $("pickBack").onclick = () => { stopSpin(); showSlots(); };
 function backToSlots() { endNightEvent(); clearHerd(); HERD.cd = 25; clearBabyMeshes(); setPause(false); player.wall = null; started = false; ["me", "where", "keys", "prompt"].forEach(id => $(id).hidden = true); $("start").hidden = false; try { document.exitPointerLock && document.exitPointerLock(); } catch (e) {} showSlots(); }
 { let k0 = null; if (TEST) { const m = location.search.match(/kind=(\w+)/); if (m) k0 = m[1]; } useSlot(0, k0 || (readSlot(0) && readSlot(0).kind) || "vesper"); showSlots(); }
@@ -44885,6 +45284,9 @@ if (EV_TEST) { const p = document.createElement("div"); p.id = "evPanel"; p.clas
    - a player who dies leaves a carcass of their creature that the others can eat (Petra 2026-11-17).
    - berry bushes and sea grapes someone eats are eaten for everyone.
    - a player back in the menu disappears instead of standing frozen in the world. */
+/* one-of-a-kind PERSONA creatures (Petra 2026-11-29: Fyraetia). Only the admin can gift one; it can never be traded, sold, auctioned or hatched from a nest. */
+const WB_PERSONA_KINDS = ["fyraetia"];
+const isPersonaKind = k => WB_PERSONA_KINDS.includes(k);
 const MP = { room: null, lobby: null, code: "", pub: false, title: "", name: "", others: new Map(), sendT: 0, ok: false, jt: 0, rowBtns: [], stateHooks: [] };
 try { MP.name = localStorage.getItem("wildborn-name") || ""; } catch (e) {}
 const mpClean = (s, n) => String(s == null ? "" : s).replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁯﻿]/g, "").slice(0, n);
@@ -45312,6 +45714,19 @@ const NET_ERR = { wrong: "That username and password don't match.", banned: "Thi
   bad_name: "Usernames are 3 to 16 letters, numbers or _ (no spaces).", rude_name: "Please pick a different username.", short_pw: "Passwords need 6 to 64 characters.",
   name_taken: "That username is taken. Try another one.", bad_code: "That invite code doesn't work.", used_code: "That invite code was already used.",
   wrong_old: "Your old password isn't right.", signed_out: "Please sign in again.", error: "Something went wrong. Try again." };
+/* ---------- GIFTS from the admin (Petra 2026-11-29): a one-of-a-kind persona creature, e.g. Fyraetia. The server only lets the gifted account
+   show up as one, and the game never lets it be traded, sold, auctioned or hatched from a nest. ---------- */
+function netTakeGifts(list) { (Array.isArray(list) ? list : []).forEach(g => { try {
+    if (!g || !isPersonaKind(g.kind) || !CREATURES[g.kind]) return;   /* this version of the game doesn't have it yet: it waits on the server */
+    if ((NET.giftBusy || (NET.giftBusy = {}))[g.id]) return; let n = -1; for (let i = 0; i < NSLOT; i++) if (!readSlot(i)) { n = i; break; }
+    if (n < 0) { toast("A gift is waiting for you!", "Free up a creature slot to get " + (g.name || "it") + ". It will arrive the next time you sign in.", 6); return; }
+    NET.giftBusy[g.id] = 1; const c = CREATURES[g.kind], st = Math.max(0, Math.min(3, g.stage | 0)), k0 = KIND, p0 = PST; let sp; try { KIND = g.kind; PST = c.stages; sp = startSpot(); } finally { KIND = k0; PST = p0; }
+    const key = slotKey(n); localStorage.removeItem(key + "-magic"); localStorage.removeItem(key + "-god");
+    localStorage.setItem(key, JSON.stringify({ magic: Array.isArray(g.magic) && g.magic.length ? g.magic.slice(0, 2) : undefined, god: g.god ? { step: Math.min(5, g.god | 0), quest: null, boost: false } : undefined, kind: g.kind, dead: false, x: sp.x, z: sp.z, y: H(sp.x, sp.z), face: -1.2, stage: st, growth: 0, food: 80, water: 75, hp: (c.hp && c.hp[st]) || 300, hpv: 2, bed: null, home: null, inside: null, tod: 0.79, look: { c: 0, p: 0 }, sex: "f", nestMat: 0, baby: null, babyHint: false, gift: 1 }));
+    (NET.giftWait || (NET.giftWait = {}))[g.id] = ok => { delete NET.giftBusy[g.id];
+      if (!ok) { try { if ((readSlot(n) || {}).gift) localStorage.removeItem(key); } catch (e) {} return; }   /* claimed somewhere else first: that copy counts */
+      toast("A gift has arrived!", (g.name || "A special creature") + " is waiting in creature slot " + (n + 1) + ".", 6); try { if (!started && typeof showSlots === "function") showSlots(); } catch (e) {} };
+    netSend({ t: "claimgift", id: g.id }); } catch (e) { console.warn("gift", e); } }); }
 function netSend(m) { if (NET.ws && NET.ws.readyState === 1) { NET.ws.send(JSON.stringify(m)); return true; } return false; }
 function netConnect() { let ws; try { ws = new WebSocket(String(NET.url).replace(/\/$/, "") + "/ws"); } catch (e) { NET.err = "Couldn't reach the game server."; return; } NET.ws = ws;
   ws.onopen = () => { NET.conn = true; NET.tries = 0; if (/reach/.test(NET.err)) NET.err = ""; const t = netToken(); if (t) netSend({ t: "resume", token: t, tab: NET_TAB }); else { NET.ready = true; netUiUpdate(); } };
@@ -45324,12 +45739,15 @@ function netConnect() { let ws; try { ws = new WebSocket(String(NET.url).replace
 function netUiUpdate() { try { netPanel(); mpRender(); } catch (e) {} }
 function netOnMsg(m) { if (TEST && m.t === "auth") console.log("net auth " + JSON.stringify(m).slice(0, 120));
   if (m.t === "hi") { NET.inviteOnly = m.inviteOnly !== false; return; }
+  if (m.t === "gifts") { netTakeGifts(m.list); return; }
+  if (m.t === "giftnew") { netSend({ t: "mygifts" }); return; }
+  if (m.t === "giftclaimed") { const g = NET.giftWait && NET.giftWait[m.id]; if (g) { delete NET.giftWait[m.id]; g(m.ok); } return; }
   if (m.t === "invites") { NET.invites = Array.isArray(m.list) ? m.list.slice(0, 20) : []; netUiUpdate(); return; }
   if (m.t === "auth") { const w = NET.wait && (!m.re || m.re === NET.wait.t) ? NET.wait : null; if (w) NET.wait = null;
     if (m.ok) { if (m.token) netToken(m.token); const first = !NET.name; NET.name = m.name; MP.name = m.name; NET.err = ""; NET.ready = true;
       NET.rooms.forEach(r => r._rejoin()); NET.connLis.forEach(f => { try { f(true); } catch (er) {} });
       if (first) { const lw = NET.lobbyWait; NET.lobbyWait = []; lw.forEach(f => f(netLobby())); }
-      netSend({ t: "myinvites" }); if (w) w.ok(m); netUiUpdate(); return; }
+      NET.persona = m.persona || ""; netSend({ t: "myinvites" }); netSend({ t: "mygifts" }); if (w) w.ok(m); netUiUpdate(); return; }
     if (w && m.for && m.for !== "resume") { w.no(new Error(NET_ERR[m.err] || NET_ERR.error)); netUiUpdate(); return; }
     /* signed out (sign out button, banned, password changed elsewhere, or an old session) */
     if (m.err && m.err !== "") netToken(""); if (m.err === "banned") NET.err = NET_ERR.banned;
@@ -45444,12 +45862,12 @@ function trNewId() { return Math.random().toString(36).slice(2, 10); }
 const trStage = (k, s) => { const c = CREATURES[k]; return c && c.stages[s] ? c.stages[s].name : ""; };
 /* what I can offer */
 function trMyOffers() { const out = [{ v: "", label: "Nothing (just coins, or a gift)" }];
-  for (let n = 0; n < NSLOT; n++) { const d = readSlot(n), c = d && CREATURES[d.kind]; if (!c || d.dead) continue; const playing = started && n === SLOT;
+  for (let n = 0; n < NSLOT; n++) { const d = readSlot(n), c = d && CREATURES[d.kind]; if (!c || d.dead || isPersonaKind(d.kind)) continue; const playing = started && n === SLOT;
     out.push({ v: "c" + n, label: "Grown creature (slot " + (n + 1) + "): " + c.name + ", " + trStage(d.kind, d.stage) + ", " + (d.sex === "m" ? "male" : "female") + (playing ? " (you're playing it)" : ""), off: playing }); }
   const seen = {}; owned.forEach(k => { if (!CREATURES[k]) return; seen[k] = (seen[k] || 0) + 1; });
   Object.keys(seen).forEach(k => { const free = FREE.includes(k); out.push({ v: "s" + k, label: "Species: " + CREATURES[k].name + (seen[k] > 1 ? " (you have " + seen[k] + ")" : "") + (free ? " (free starter, can't trade)" : ""), off: free }); });
   return out; }
-function trGiveFromChoice(v) { if (!v) return null; if (v[0] === "c") { const n = +v.slice(1), d = readSlot(n); if (!d || !CREATURES[d.kind] || d.dead || (started && n === SLOT)) return null;
+function trGiveFromChoice(v) { if (!v) return null; if (v[0] === "c") { const n = +v.slice(1), d = readSlot(n); if (!d || !CREATURES[d.kind] || d.dead || isPersonaKind(d.kind) || (started && n === SLOT)) return null;
     return { t: "c", slot: n, d: { k: d.kind, s: Math.max(0, Math.min(3, d.stage | 0)), gr: mpR(+d.growth || 0, 10), l: { c: (d.look && d.look.c) | 0, p: (d.look && d.look.p) | 0 }, x: d.sex === "m" ? "m" : "f", mg: Array.isArray(d.magic) ? d.magic.filter(m => typeof m === "string").slice(0, 4) : [], gd: mkGodOf(d), gb: d.god && d.god.boost ? 1 : 0 } }; }
   const k = v.slice(1); if (!CREATURES[k] || FREE.includes(k) || !owned.includes(k)) return null; return { t: "s", k }; }
 const trWire = g => g ? (g.t === "c" ? { t: "c", d: g.d } : { t: "s", k: g.k }) : null;
@@ -45563,8 +45981,8 @@ const FAM_HEAL_R = 40, FAM_ASK_S = 60;
 const famNewId = () => Math.random().toString(36).slice(2, 10);
 function famNestOpen() { const b = player.baby; return !!(started && !player.dead && b && b.nest && !b.shareOff); }
 /* my nest goes into my room presence: [x, z, floor y or null, species] */
-MP.stateHooks.push(st => { if (famNestOpen()) { const b = player.baby; st.ns = [mpR(b.x), mpR(b.z), b.fy == null ? null : mpR(b.fy), KIND]; } });
-function famNestOf(st) { const n = st && st.ns; if (!Array.isArray(n) || !CREATURES[n[3]] || !isFinite(+n[0]) || !isFinite(+n[1]) || Math.abs(n[0]) > 6000 || Math.abs(n[1]) > 6000) return null; return { x: +n[0], z: +n[1], fy: n[2] == null || !isFinite(+n[2]) ? null : +n[2], kind: n[3] }; }
+MP.stateHooks.push(st => { if (famNestOpen() && !isPersonaKind(KIND)) { const b = player.baby; st.ns = [mpR(b.x), mpR(b.z), b.fy == null ? null : mpR(b.fy), KIND]; } });
+function famNestOf(st) { const n = st && st.ns; if (!Array.isArray(n) || !CREATURES[n[3]] || isPersonaKind(n[3]) || !isFinite(+n[0]) || !isFinite(+n[1]) || Math.abs(n[0]) > 6000 || Math.abs(n[1]) > 6000) return null; return { x: +n[0], z: +n[1], fy: n[2] == null || !isFinite(+n[2]) ? null : +n[2], kind: n[3] }; }
 function famPeers() { return MP.room ? MP.room.peers().filter(p => !p.sameTab && !p.isMe) : []; }
 function famStName(st) { return mpPeerName(st); }
 
@@ -45710,7 +46128,11 @@ const mkGodOf = d => { try { return typeof self.WB_GOD === "function" ? Math.max
 function mkKnowsEternal() { try { if (typeof self.WB_GOD_INFO === "function" && self.WB_GOD_INFO().eternal) return true; for (let n = 0; n < NSLOT; n++) if (mkGodOf(readSlot(n)) >= 5) return true; } catch (e) {} return false; }
 const mkGodSeen = (st, mine) => st >= 5 && !mine && !mkKnowsEternal() ? 4 : st;
 const mkRound = v => v < 1000 ? Math.round(v / 10) * 10 : v < 10000 ? Math.round(v / 50) * 50 : Math.round(v / 500) * 500;
-function mkSpeciesValue(k) { const c = CREATURES[k]; if (!c || FREE.includes(k)) return 0; const eg = EGGS.filter(e => e.kinds.includes(k)).map(e => e.price); return eg.length ? Math.min(...eg) : c.bright ? 2500 : c.mission ? 2000 : 600; }
+/* species you can trade or ask for: persona creatures (Fyraetia) are one of a kind and never on the Market */
+const mkKinds = () => Object.keys(CREATURES).filter(k => !CREATURES[k].persona);
+/* Greenhouse shop species have no egg: their unlock is worth the shop price (Petra: Petirretti 1,000,000) */
+const MK_SHOP_PRICE = { petirretti: 1000000 };
+function mkSpeciesValue(k) { const c = CREATURES[k]; if (!c || FREE.includes(k) || c.persona) return 0; if (MK_SHOP_PRICE[k] || c.shopPrice) return MK_SHOP_PRICE[k] || c.shopPrice; const eg = EGGS.filter(e => e.kinds.includes(k)).map(e => e.price); return eg.length ? Math.min(...eg) : c.bright ? 2500 : c.mission ? 2000 : 600; }
 const mkTier = id => { const M = window.__MG && window.__MG.MAGIC; return (M && M[id] && M[id].tier) || ""; };
 /* LUCKY MAGIC bonus (Petra 2026-11-28 "bonus"): a magic is worth more when it's rarer than usual for that species, because the species'
    affinity makes other types likelier. Bonus = how much less likely that type is than on a creature with no affinity (x1 to x2). */
@@ -45729,7 +46151,7 @@ const mkGapText = (give, get) => "You'd give about " + mkRound(give) + " coins o
 function mkFair(price, sug) { if (!sug || !price) return ""; const r = price / sug; return r < 0.7 ? "Bargain" : r <= 1.4 ? "Fair price" : r <= 2.5 ? "Pricey" : "Very pricey"; }
 /* ---------- items ---------- */
 const mkMagicOk = l => { const M = window.__MG && window.__MG.MAGIC; return Array.isArray(l) ? l.filter(id => typeof id === "string" && (!M || M[id])).slice(0, 4) : []; };
-function mkFromSlot(n) { const d = readSlot(n); if (!d || !CREATURES[d.kind] || d.dead || (started && n === SLOT)) return null;
+function mkFromSlot(n) { const d = readSlot(n); if (!d || !CREATURES[d.kind] || d.dead || isPersonaKind(d.kind) || (started && n === SLOT)) return null;
   return { t: "c", slot: n, d: { k: d.kind, s: Math.max(0, Math.min(3, d.stage | 0)), gr: mpR(+d.growth || 0, 10), l: { c: (d.look && d.look.c) | 0, p: (d.look && d.look.p) | 0 }, x: d.sex === "m" ? "m" : "f", mg: mkMagicOk(d.magic), gd: mkGodOf(d), gb: d.god && d.god.boost ? 1 : 0 } }; }
 const mkSame = (a, b) => a && b && a.k === b.k && a.s === b.s && a.x === b.x && a.l.c === b.l.c && a.l.p === b.l.p;
 function mkCleanItem(g) { if (g && g.t === "c" && g.d && CREATURES[g.d.k]) return { t: "c", d: { k: g.d.k, s: Math.max(0, Math.min(3, g.d.s | 0)), gr: Math.max(0, Math.min(1e5, mpNum(g.d.gr))), l: { c: Math.max(0, Math.min(LOOK_COLS.length - 1, (g.d.l && g.d.l.c) | 0)), p: Math.max(0, Math.min(LOOK_PATS.length - 1, (g.d.l && g.d.l.p) | 0)) }, x: g.d.x === "m" ? "m" : "f", mg: mkMagicOk(g.d.mg), gd: Math.max(0, Math.min(5, g.d.gd | 0)), gb: g.d.gb ? 1 : 0 } };
@@ -45861,10 +46283,17 @@ function mkBookRender(box) { const M = (window.__MG && window.__MG.MAGIC) || {},
   box.append(mkEl("div", "mkSub", "Two magics: both values added, then x1.5. One of them Strongest: 40000 + the other one. Both Strongest: 150000. Lucky magic: a magic that is rare for its species (because the species leans toward another type) is worth more, up to double."));
   box.append(mkEl("h3", "", "Godhood"));
   const steps = [1, 2, 3, 4].concat(mkKnowsEternal() ? [5] : []); box.append(table(["Step", "Adds"], steps.map(i => [MK_GOD_NAME[i], "+" + MK_GOD[i] + " coins"])));
+  const MU = window.__MUT; if (MU && MU.MUT_LOOK) {   /* Petra 2026-11-29: mutations in the value book */
+    box.append(mkEl("h3", "", "Mutations"));
+    box.append(mkEl("div", "mkSub", "A creature can hatch with mutations. Each one adds to its value. Rarer ones add more."));
+    const looks = Object.values(MU.MUT_EXTRA).concat(MU.MUT_LOOK.filter(Boolean)).sort((a, b) => a.odds - b.odds || a.name.localeCompare(b.name));
+    box.append(table(["Look mutation", "How rare", "Adds"], looks.map(m => [m.name, "1 in " + m.odds, "+" + m.val + " coins"])));
+    box.append(table(["Stat mutation", "What it does", "Adds"], Object.keys(MU.MUT_STAT).map(id => [MU.MUT_STAT[id].name, MU.MUT_STAT[id].desc, "+" + MU.mutValue({ s: [id] }) + " coins"]).sort((a, b) => parseInt(b[2].slice(1)) - parseInt(a[2].slice(1)))));
+    box.append(mkEl("div", "mkSub", "Two stat mutations: both values added, then x1.5. Three: all added, then x2. Sunkissed and Moonborn are never on the same creature.")); }
   box.append(mkEl("h3", "", "Species"));
   box.append(mkEl("div", "mkSub", "A species unlock is worth what its cheapest egg costs (Bright Ones 2500, mission creatures 2000). Free starters can't be traded."));
   const q = mkEl("input"); q.id = "mkBookQ"; q.placeholder = "Search a species..."; q.value = MK.bookQ || ""; const holder = mkEl("div");
-  const draw = () => { holder.innerHTML = ""; const f = (MK.bookQ || "").toLowerCase(); holder.append(table(["Species", "Unlock", "Grown adult (no magic)"], Object.keys(CREATURES).filter(k => !FREE.includes(k) && CREATURES[k].name.toLowerCase().includes(f)).sort((a, b) => CREATURES[a].name.localeCompare(CREATURES[b].name)).map(k => [CREATURES[k].name, mkSpeciesValue(k) + " coins", mkSuggest({ t: "c", d: { k, s: 2, mg: [] } }) + " coins"]))); };
+  const draw = () => { holder.innerHTML = ""; const f = (MK.bookQ || "").toLowerCase(); holder.append(table(["Species", "Unlock", "Grown adult (no magic)"], mkKinds().filter(k => !FREE.includes(k) && CREATURES[k].name.toLowerCase().includes(f)).sort((a, b) => CREATURES[a].name.localeCompare(CREATURES[b].name)).map(k => [CREATURES[k].name, mkSpeciesValue(k) + " coins", mkSuggest({ t: "c", d: { k, s: 2, mg: [] } }) + " coins"]))); };
   q.oninput = () => { MK.bookQ = q.value; draw(); }; q.addEventListener("keydown", e => e.stopPropagation()); box.append(q, holder); draw();
   box.append(mkEl("h3", "", "Trades between players"));
   box.append(mkEl("div", "mkSub", "If you'd give clearly more than you get (more than a quarter of the bigger side, and at least 300 coins), the trade window tells you the difference and asks if you're okay with it. Both players see a final check and a short countdown before anything moves.")); }
@@ -45882,7 +46311,7 @@ function mkBudgetRender(box) { const b = mkBudget(), first = !b; box.append(mkEl
 function mkCalcRender() { const box = $("mkCalcBody"); if (!box) return; box.innerHTML = ""; const M = (window.__MG && window.__MG.MAGIC) || {};
   /* calculator: pick a creature and its traits, see what it adds up to */
   const C = MK.calc = MK.calc || { k: "", s: 2, m1: "", m2: "", g: 0 }, sel = (opts, val, on) => { const e = mkEl("select"); opts.forEach(([v, t]) => { const o = mkEl("option", "", t); o.value = v; e.append(o); }); e.value = val; e.onchange = () => { on(e.value); out(); }; e.addEventListener("keydown", ev => ev.stopPropagation()); return e; };
-  const ks = Object.keys(CREATURES).sort((a, b) => CREATURES[a].name.localeCompare(CREATURES[b].name)); if (!C.k) C.k = ks.find(k => !FREE.includes(k)) || ks[0];
+  const ks = mkKinds().sort((a, b) => CREATURES[a].name.localeCompare(CREATURES[b].name)); if (!C.k) C.k = ks.find(k => !FREE.includes(k)) || ks[0];
   const mg = [["", "No magic"]].concat(Object.keys(M).sort((a, b) => (MK_MAGIC_TIER[M[a].tier] || 0) - (MK_MAGIC_TIER[M[b].tier] || 0) || M[a].name.localeCompare(M[b].name)).map(id => [id, M[id].name + " (" + ({ weak: "weak", plain: "plain", special: "special", strong: "strongest" }[M[id].tier] || "?") + ")"]));
   const grid = mkEl("div", "mkCalc"), res = mkEl("div", "mkCalcRes");
   grid.append(sel(ks.map(k => [k, CREATURES[k].name]), C.k, v => { C.k = v; }), sel(["Baby", "Young", "Adult", "Elder"].map((n, i) => [String(i), n]), String(C.s), v => { C.s = +v; }),
@@ -45896,14 +46325,15 @@ function mkCalcRender() { const box = $("mkCalcBody"); if (!box) return; box.inn
 const MK_TUT_KEY = "wildborn-market-tutorial";
 const MK_TUT = [
   ["Welcome to the Market", "Players sell creatures and species here for coins, or swap species. Everything happens in the Market room: a big trading hall where every seller has a stall."],
+  ["Check the Value book first!", "Not sure what something is worth? Open the Value book tab before you buy, sell or trade. It shows what every species, age, magic, mutation and godhood is worth, so nobody can trick you. Press Calculator to add up the value of one creature.", "book"],
   ["Your budget", "Each time you come to the Market you pick how many coins you'll spend at most this visit. You can't pick more than you have. Change it any time with the Budget button."],
   ["Set up your stall", "Open the Sell tab. Pick a creature or a species, type a price in coins, and/or pick a species you'd swap it for. Press Put it up. While you're in the Market room your things stand on your stall for everyone to see."],
-  ["Buying", "Walk up to a stall and press E, or use the Buy tab. Sellers can ask any price, so check the value first!"],
+  ["Buying", "Walk up to a stall and press E, or use the Buy tab. Sellers can ask any price, so check the Value book first!"],
   ["Wanted", "Looking for something nobody is selling? In the Wanted tab, pick what you want and what you'll pay. Your coins are held, and whoever brings one gets them. Cancel to get your coins back."],
   ["Auctions", "The big bid board in the middle of the hall shows every auction. Press E there, pick one to see what it is and its stats, and type your bid. Auctions start with 1 minute and the first bid adds 2 more. Your coins are held while you're the top bid, and come back if someone bids more. To auction your own thing, use the Auctions tab, and stay in the Market room until it ends."],
-  ["Value book and calculator", "The Value book tab shows what species, ages, magic and godhood are worth. Press Calculator to open the price calculator next to it: pick a creature, its age, magic and godhood, and it adds up the value."],
   ["Trading with a player", "Trades between players use the Trade window (press P, then Trade next to their name). If you'd give a lot more than you get, it tells you. Never give something first because someone promises to pay you back."]];
 function mkTutRender(box) { const i = MK.tut, t = MK_TUT[i]; box.append(mkEl("div", "mkSub", "How the Market works · " + (i + 1) + " of " + MK_TUT.length), mkEl("h3", "", t[0]), mkEl("div", "mkTutTxt", t[1]));
+  if (t[2] === "book") { const ob = mkEl("button", "ghost", "Open the Value book"); ob.style.marginTop = "8px"; ob.onclick = () => { MK.tut = null; try { localStorage.setItem(MK_TUT_KEY, "1"); } catch (e) {} MK.tab = "book"; MK.only = null; mkRender(true); }; box.append(ob); }
   const bb = mkEl("div", "mkBtns"); bb.style.marginTop = "12px"; if (i) { const b = mkEl("button", "ghost", "Back"); b.onclick = () => { MK.tut--; mkRender(true); }; bb.append(b); }
   const n = mkEl("button", "", i < MK_TUT.length - 1 ? "Next" : "Got it"); n.onclick = () => { if (MK.tut < MK_TUT.length - 1) MK.tut++; else { MK.tut = null; try { localStorage.setItem(MK_TUT_KEY, "1"); } catch (e) {} } mkRender(true); }; bb.append(n);
   if (i < MK_TUT.length - 1) { const sk = mkEl("button", "ghost", "Skip"); sk.onclick = () => { MK.tut = null; try { localStorage.setItem(MK_TUT_KEY, "1"); } catch (e) {} mkRender(true); }; bb.append(sk); } box.append(bb); }
@@ -45917,7 +46347,7 @@ function mkWantRender(box) { const others = mkWantAll(), M = (window.__MG && win
   if (!MK.want.length) box.append(mkEl("div", "mkSub", "None yet."));
   MK.want.forEach(W => { const row = mkEl("div", "mkRow"), info = mkEl("div", "mkInfo"); info.append(mkEl("b", "", mkWantDesc(W)), mkEl("div", "mkSub", W.p + " coins held")); const b = mkEl("button", "ghost", "Cancel (get coins back)"); b.onclick = () => mkWantCancel(W.id); row.append(info, b); box.append(row); });
   if (MK.want.length >= MK_WANT_MAX) return; box.append(mkEl("h3", "", "Ask for something"));
-  const F = MK.wf = MK.wf || { t: "c", k: "", s: 0, m: "", g: 0, p: "" }, ks = Object.keys(CREATURES).sort((a, b) => CREATURES[a].name.localeCompare(CREATURES[b].name)); if (!F.k) F.k = ks.find(k => !FREE.includes(k)) || ks[0];
+  const F = MK.wf = MK.wf || { t: "c", k: "", s: 0, m: "", g: 0, p: "" }, ks = mkKinds().sort((a, b) => CREATURES[a].name.localeCompare(CREATURES[b].name)); if (!F.k) F.k = ks.find(k => !FREE.includes(k)) || ks[0];
   const mk = (opts, val, on) => { const e = mkEl("select"); opts.forEach(([v, t]) => { const o = mkEl("option", "", t); o.value = v; e.append(o); }); e.value = val; e.onchange = () => { on(e.value); mkRender(true); }; e.addEventListener("keydown", ev => ev.stopPropagation()); return e; };
   box.append(mk([["c", "A grown creature"], ["s", "A species unlock"]], F.t, v => { F.t = v; }), mk(ks.filter(k => F.t === "c" || !FREE.includes(k)).map(k => [k, CREATURES[k].name]), F.k, v => { F.k = v; }));
   if (F.t === "c") box.append(mk(["Any age", "Young or older", "Adult or older", "Elder"].map((n, i) => [String(i), n]), String(F.s), v => { F.s = +v; }),
@@ -46039,8 +46469,8 @@ function mkRender(force) { const el = $("mkWin"); if (!el || el.hidden) return; 
   const box = $("mkBody"); if (box.contains(document.activeElement) && !force) return; box.innerHTML = "";
   if (MK.tut != null) { mkTutRender(box); return; }
   if (MK.fy) { fyRender(box); return; }
+  if (MK.tab === "book" && !MK.budgetOpen) { mkBookRender(box); return; }   /* reading the value book never needs a budget (the tutorial sends you here) */
   if (MK.budgetOpen || (!bud && mkInMarket())) { mkBudgetRender(box); return; }
-  if (MK.tab === "book") { mkBookRender(box); return; }
   if (MK.tab === "auc" && mkInMarket()) { mkAucRender(box); if (MK.msg) box.append(mkEl("div", "mkSub mkMsg", MK.msg)); return; }
   if (MK.tab === "want" && mkInMarket()) { mkWantRender(box); if (MK.msg) box.append(mkEl("div", "mkSub mkMsg", MK.msg)); return; }
   if (!MP.lobby) { box.append(mkEl("div", "mkSub", "The Market works in the published game, for people the game is shared with.")); return; }
@@ -46070,7 +46500,7 @@ function mkRender(force) { const el = $("mkWin"); if (!el || el.hidden) return; 
     if (!opts.length) { box.append(mkEl("div", "mkSub", "Nothing you can sell right now. (Not the creature you're playing, a dead one, or the free starter species.)")); }
     else { const sel = mkEl("select"); sel.id = "mkSel"; opts.forEach(o => { const op = mkEl("option", "", o.label); op.value = o.v; sel.append(op); });
       const pr = mkEl("input"); pr.id = "mkPrice"; pr.type = "number"; pr.min = 0; pr.step = 1; pr.placeholder = "Price in coins (leave empty for a species swap only)";
-      const ws = mkEl("select"); ws.id = "mkWant"; const n0 = mkEl("option", "", "...or also swap for a species: none"); n0.value = ""; ws.append(n0); Object.keys(CREATURES).filter(k => !FREE.includes(k)).sort((a, b) => CREATURES[a].name.localeCompare(CREATURES[b].name)).forEach(k => { const op = mkEl("option", "", "...or swap for a " + CREATURES[k].name + " species"); op.value = k; ws.append(op); });
+      const ws = mkEl("select"); ws.id = "mkWant"; const n0 = mkEl("option", "", "...or also swap for a species: none"); n0.value = ""; ws.append(n0); mkKinds().filter(k => !FREE.includes(k)).sort((a, b) => CREATURES[a].name.localeCompare(CREATURES[b].name)).forEach(k => { const op = mkEl("option", "", "...or swap for a " + CREATURES[k].name + " species"); op.value = k; ws.append(op); });
       const sg = mkEl("div", "mkSub"); const upd = () => { const o = opts.find(x => x.v === sel.value), s = mkSuggest(o && o.it); sg.textContent = "Suggested price: " + s + " coins" + (pr.value ? " · " + mkFair(+pr.value, s) : ""); };
       sel.onchange = () => { const o = opts.find(x => x.v === sel.value); pr.value = mkSuggest(o && o.it) || ""; upd(); }; pr.oninput = upd; sel.onchange();
       const go = mkEl("button", "", "Put it up"); go.onclick = () => mkList(sel.value, pr.value, ws.value); box.append(sel, pr, ws, sg, go); } }
@@ -46093,7 +46523,7 @@ function mkRender(force) { const el = $("mkWin"); if (!el || el.hidden) return; 
   const bar = $("coinBar"); if (bar) { const b = document.createElement("button"); b.id = "mkMenuBtn"; b.textContent = "Market"; b.onclick = () => mkOpen(true); const mb = $("mpMenuBtn"); if (mb) mb.after(b); else bar.append(b); }
   const card = $("mp") && $("mp").querySelector(".card"); if (card) { const b = document.createElement("button"); b.textContent = "Open the Market"; b.style.marginTop = "8px"; b.onclick = () => { toggleMP(false); mkOpen(true); }; const lab = card.querySelector(".mpL"); (lab || card.firstChild).after(b); }
   setInterval(() => { try { mkTick(); mkRender(false); } catch (e) { console.warn("market", e); } }, 400); })();
-if (TEST) window.__mk = { MK, mkAucStart, mkAucAll, mkAucBid, mkAucCancel,  mkWantPost, mkWantAll, mkWantFill, mkWantCancel, mkAll, mkBuy, mkList, mkSuggest, mkGap, mkBudget, mkSetBudget, mkLeft, mkSellOptions, mkOpen, mkFromSlot, get coins() { return coins; }, get owned() { return owned; }, set coins(v) { coins = v; } };
+if (TEST) window.__mk = { MK, mkAucStart, mkAucAll, mkAucBid, mkAucCancel,  mkWantPost, mkWantAll, mkWantFill, mkWantCancel, mkAll, mkBuy, mkList, mkSuggest, mkGap, mkBudget, mkSetBudget, mkLeft, mkSellOptions, mkKinds, mkSpeciesValue, mkOpen, mkFromSlot, get coins() { return coins; }, get owned() { return owned; }, set coins(v) { coins = v; } };
 /* ---------- the TRADING HALL (Petra 2026-11-28: "the market should be an actual room", "both": a hall with stalls where sellers stand with their creatures) ----------
    Join the "Market" room (top of the room list). Everyone in it arrives at a big open trading hall in Moonlit Meadow. Each seller gets a stall
    with their name, and the creatures they sell stand on the counter (species show as eggs). Walk up to a stall and press E to see it.
@@ -46193,16 +46623,17 @@ function mkHallTick(dt) { if (!mkInMarket() || !started) { mkHallShow(false); MK
    at the same spot. Walk up and press E: pay FY.price coins (counts toward your visit budget) for one tip; tips don't repeat until you've heard them all.
    Her lines and tips come from Petra's lines doc ("Market tips"); when she writes her own versions, they replace the drafts in FY_LINES / FY_TIPS. */
 const FY = { price: 100, mins: 6, chance: 0.2, r: 15, g: null, api: null, tag: null, seen: "", force: null };
-const FY_LINES = { hi: "Shh! I'm on my break. But for 100 coins, I'll tell you a secret.", paid: "Ooh, thank you! This goes straight to my quota.", broke: "No coins, no tips. Even secrets cost money!", bye: "(floats away before you can say goodbye)" };
+/* Petra's own lines (2026-11-29) */
+const FY_LINES = {"hi": "Hiya! I'll tell you a market secret but everything comes at a price. A price of 100 coins.", "paid": "Thank you! Maybe I can buy some chocolate with this!", "broke": "Don't have enough coins? Play for like 30 minutes and you have enough. How are you that poor though?", "bye": "Bye! (she floats away)"};
 const FY_TIPS = [
-  "Look at what other stalls are asking before you set your price. Nobody buys the most expensive one first!",
-  "Creatures with magic sell for way more. Plain ones are cheaper to buy, though!",
-  "A creature with godhood is worth a fortune. Don't sell it cheap!",
-  "Check the Wanted posts. Someone might already be waiting to pay for what you have.",
-  "In an auction, a late bid puts the clock back to 10 seconds, so sneaky last-second bids don't work. Bid what it's worth to you!",
-  "If a trade warns you that you're giving more, listen to it. I don't make the rules. Okay, I make some.",
-  "Your stall only works while you're here. Sell when the Market is busy!",
-  "If nobody buys, wait a bit. Prices go up when people get bored."];
+  "Check your price compared to others, people want the better deal!",
+  "Creatures with magic are really rare so if you need money sell a magic creature!",
+  "If you have a creature that is a god that you want to sell, sell it really high, people will pay a fortune.",
+  "If you want to sell something, look around first as some people might want what you are selling.",
+  "Bid things for what they are worth and stop when it gets really high!",
+  "If a trade warns you, listen, they might be scamming you.",
+  "Go into the Market when it's busy! Your stall only exists while you're in it.",
+  "If nobody buys, set the price lower, or wait and someone might come and buy it."];
 const fyHash = n => { n = Math.imul((n ^ 61) ^ (n >>> 16), 9); n ^= n >>> 4; n = Math.imul(n, 0x27d4eb2d); n ^= n >>> 15; return (n >>> 0) / 4294967296; };
 /* is she in the hall right now? the same answer for every player (it only depends on the time) */
 function fyVisit(t = Date.now()) { if (FY.force) return FY.force; const hr = Math.floor(t / 3600000); if (fyHash(hr * 7 + 1) >= FY.chance) return null;
@@ -48593,16 +49024,16 @@ const MUT_LOOK = [null,
   { id: 9, name: "Gilded", odds: 2000, val: 15000, desc: "Thin glowing gold veins across the body." } ];
 const MUT_EXTRA = { pie: { name: "Piebald", odds: 20, val: 300, desc: "Big white patches." }, odd: { name: "Odd eyes", odds: 20, val: 300, desc: "Each eye is a different colour: one blue, one gold." } };
 const MUT_STAT = {
-  giant: { name: "Giant", icon: "🦣", desc: "A bit bigger, with 10% more health." },
-  swift: { name: "Swift", icon: "💨", desc: "10% faster." },
-  jaw: { name: "Strong jaw", icon: "🦷", desc: "Attacks do 10% more damage." },
-  hide: { name: "Thick hide", icon: "🛡️", desc: "Takes 10% less damage." },
-  owl: { name: "Owl eyes", icon: "🦉", desc: "Sees much better in the dark." },
-  lungs: { name: "Big lungs", icon: "🫁", desc: "15% more stamina, and holds its breath longer underwater." },
-  stomach: { name: "Iron stomach", icon: "🍖", desc: "Gets hungry and thirsty more slowly." },
-  healer: { name: "Quick healer", icon: "💗", desc: "Heals faster." },
-  sun: { name: "Sunkissed", icon: "☀️", desc: "In daylight it heals and gets its stamina back faster." },
-  moon: { name: "Moonborn", icon: "🌙", desc: "At night it sees better in the dark and is a little faster." } };
+  giant: { val: 1500, name: "Giant", icon: "🦣", desc: "A bit bigger, with 10% more health." },
+  swift: { val: 1500, name: "Swift", icon: "💨", desc: "10% faster." },
+  jaw: { val: 1500, name: "Strong jaw", icon: "🦷", desc: "Attacks do 10% more damage." },
+  hide: { val: 1500, name: "Thick hide", icon: "🛡️", desc: "Takes 10% less damage." },
+  owl: { val: 600, name: "Owl eyes", icon: "🦉", desc: "Sees much better in the dark." },
+  lungs: { val: 1000, name: "Big lungs", icon: "🫁", desc: "15% more stamina, and holds its breath longer underwater." },
+  stomach: { val: 600, name: "Iron stomach", icon: "🍖", desc: "Gets hungry and thirsty more slowly." },
+  healer: { val: 1000, name: "Quick healer", icon: "💗", desc: "Heals faster." },
+  sun: { val: 1200, name: "Sunkissed", icon: "☀️", desc: "In daylight it heals and gets its stamina back faster." },
+  moon: { val: 1200, name: "Moonborn", icon: "🌙", desc: "At night it sees better in the dark and is a little faster." } };
 const MUT_STAT_ODDS = 40, MUT_STAT_VAL = 1000, MUT_PASS = 0.4;
 
 /* ---------- data ---------- */
@@ -48621,7 +49052,8 @@ function mutRoll(parents, baby) { const P = (parents || []).map(mutClean).filter
   [...new Set(P.flatMap(p => p.s))].forEach(id => { if (s.length < 3 && ok(id) && R() < MUT_PASS) s.push(id); });
   for (let i = s.length; i < 3; i++) if (R() < k / MUT_STAT_ODDS) { const free = Object.keys(MUT_STAT).filter(ok); if (free.length) s.push(free[Math.floor(R() * free.length)]); }
   return mutClean({ l, x, s }); }
-const mutValue = m => { m = mutClean(m); if (!m) return 0; const st = m.s.length * MUT_STAT_VAL * (m.s.length >= 3 ? 2 : m.s.length === 2 ? 1.5 : 1) / Math.max(1, m.s.length) * m.s.length / Math.max(1, m.s.length);
+const MUT_STAT_MUL = [0, 1, 1.5, 2];   /* Petra 2026-11-29: each stat mutation has its own value (MUT_STAT[id].val); two = sum x1.5, three = sum x2 */
+const mutValue = m => { m = mutClean(m); if (!m) return 0; const st = m.s.reduce((t, id) => t + (MUT_STAT[id].val || 1000), 0) * MUT_STAT_MUL[Math.min(3, m.s.length)];
   return (m.l ? MUT_LOOK[m.l].val : 0) + (m.x ? MUT_EXTRA[m.x].val : 0) + st; };
 
 /* ---------- looks: a copy of each material of a mutated creature, recoloured in its shader ----------
