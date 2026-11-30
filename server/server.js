@@ -219,12 +219,14 @@ const server = http.createServer(async (req, res) => {
 
 /* ---------- connections ---------- */
 /* compression shrinks the game's JSON updates about 4 to 8 times, which keeps the Railway data bill (egress) small */
-const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024, perMessageDeflate: { threshold: 128, serverMaxWindowBits: 13, clientMaxWindowBits: 13, memLevel: 7, concurrencyLimit: 4 } });
+const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024, perMessageDeflate: { threshold: 128, serverMaxWindowBits: 13, memLevel: 7, concurrencyLimit: 4 }   /* no clientMaxWindowBits: Safari and Firefox don't offer it, and asking for it refused them */ });
 const SENT = { closed: 0, since: Date.now() };
 const sentBytes = () => SENT.closed + [...conns].reduce((a, c) => a + ((c.ws._socket && c.ws._socket.bytesWritten) || 0), 0);
 server.on("upgrade", (req, sock, head) => { const url = new URL(req.url, "http://x"), origin = String(req.headers.origin || "").replace(/\/$/, ""); if (process.env.DEBUG) console.log("upgrade", req.url, origin);
   const okOrigin = !ORIGINS.length || ORIGINS.includes(origin) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
   if (url.pathname !== "/ws" || !okOrigin) { sock.write("HTTP/1.1 403 Forbidden\r\n\r\n"); return sock.destroy(); }
+  /* every browser must get in (Petra 2026-11-30; Safari + Firefox were refused before): compression is optional, so an offer we can't meet just means no compression */
+  const ext = String(req.headers["sec-websocket-extensions"] || ""); if (ext && (!/permessage-deflate/i.test(ext) || /server_max_window_bits\s*=\s*(\d+)/i.test(ext) && +RegExp.$1 < 13)) delete req.headers["sec-websocket-extensions"];
   wss.handleUpgrade(req, sock, head, ws => wss.emit("connection", ws, req)); });
 wss.on("connection", (ws, req) => {
   const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
