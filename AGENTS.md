@@ -50,6 +50,7 @@ More detail: `server/README.md`.
 
 - Node 20 or newer, with the `pg` and `ws` packages. Run locally against a local Postgres: `cd server && npm install && DATABASE_URL=postgres://user@localhost/wildborn ADMIN_KEY=some-long-test-key npm start`, then open `http://localhost:8080/admin`. Tables are created on start (`CREATE TABLE IF NOT EXISTS`); add new columns the same safe way.
 - `server/filter.js` is **generated** from the chat filter in `mpchat.js`, so the game and the server block the same words. Regenerate it when the filter changes; don't edit it by hand.
+- **Every browser must connect.** Keep WebSocket compression optional: never set `clientMaxWindowBits` (Safari and Firefox offer plain `permessage-deflate`, and asking for it made `ws` refuse them with HTTP 400). Test a handshake with `Sec-WebSocket-Extensions: permessage-deflate` after touching the WebSocket setup.
 - The server checks what players send: it forces names to the account's username, filters chat and room titles, rate-limits, and caps room sizes. Keep those checks when changing the protocol.
 
 ## Persona creatures (Petra, 2026-11-29)
@@ -58,6 +59,7 @@ More detail: `server/README.md`.
 - She arrives as an Adult with worldroot + phantom magic. She is the only full halfling: Eternal on the god path AND Eclipsed on the Unlit (demon) path (`PERSONAS.fyraetia` in `server/server.js`: `stage: 2`, `god: 5`, `unlit: 5`, `path: "god"`). Normal halflings can reach step 4 on both paths, but never have both secret steps (Eternal and Eclipsed) together; only Fyraetia does.
 - The gift waits on the server (`gifts` table) until that player signs in; the game puts her in an empty creature slot and claims the gift, so it arrives once.
 - The server hides a persona creature from everyone else's view unless the account owns it (`PERSONAS` and `cleanPatch` in `server/server.js`), and shows the persona's name ("Fyraetia") on the name tag while the owner plays her.
+- Persona usernames (Petra, 2026-11-29): nobody can sign up as a persona or a lookalike (`personaOfName` in `server/server.js`: `fyraetia`, `fyra3tia`, `xx_fyraetla` ...). Only the admin page can give the persona's owner that username ("Use name Fyraetia"; same password, the change reaches them live). "Take back" gives the old name back (`users.old_name`).
 - In the game, persona creatures (`WB_PERSONA_KINDS` in `mp.js`) can never be traded, sold, auctioned or hatched from a friend's nest.
 
 ## Multiplayer design notes
@@ -65,6 +67,13 @@ More detail: `server/README.md`.
 - Rooms mimic the Claude room API: each player has a "presence" object, merged per field. Trades, market sales, Wanted posts and auctions all work by players' games reading each other's presence. There is no server-side game logic.
 - Anything that moves coins or creatures between players must be safe if a player leaves halfway: hold the payment first, and give it back if the other side never answers.
 - Save slots are in `localStorage` (`slotKey(n)`, plus `-magic`, `-god` and `-unlit` keys). When a creature moves between players, write or remove all four keys. The Unlit path is saved like godhood: slot field `unlit = { step, quest }`, and `path` ("god" or "unlit") says which path came first. Market items carry it as `ud` and `pa`.
+
+## Titles (Petra, 2026-11-29)
+
+- A player's godhood / Unlit / halfling title shows as a gold line under their name tag for other players (presence field `tt`).
+- The game's path code provides the title through `self.WB_TITLE()` (a short string, `""` when there is none). `mp.js` only sends it while the player's switch is on.
+- The switch ("Show my title to other players") is in the Play together panel and saved on that computer (`wildborn-title-show`). It is on by default, except for persona creatures (Fyraetia, `wildborn-title-show-persona`): her title is a secret, so it stays hidden until her owner turns it on.
+- The server filters titles like chat (max 64 letters) and drops any title naming both Eternal and Eclipsed unless the player is showing their own persona creature.
 
 ## Mutations (Petra, 2026-11-29)
 
