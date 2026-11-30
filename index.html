@@ -18163,6 +18163,11 @@ return { makeDragon, addFur, FUR_LOOKS, P, TUFT };
   <div id="startBtns" hidden></div>
   <div class="load" id="loadTxt">Growing the meadow...</div>
 </div></div>
+<script>/* SPEED (Petra 2026-11-30): creature skins are painted on 2D canvases and some creatures read the pixels back.
+   On a graphics-card canvas that read stalls the game for a long moment when the creature first appears (a herd, the shop, the creature screen).
+   Asking for "willReadFrequently" keeps these canvases in normal memory, so reading them is instant. */
+(function () { const g = HTMLCanvasElement.prototype.getContext;
+  HTMLCanvasElement.prototype.getContext = function (type, opts) { if (type === "2d") opts = Object.assign({ willReadFrequently: true }, opts || {}); return g.call(this, type, opts); }; })();</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 (function () {
