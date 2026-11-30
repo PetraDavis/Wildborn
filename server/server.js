@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS gifts (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMAR
 CREATE INDEX IF NOT EXISTS gifts_user ON gifts (user_id);`;
 /* PERSONA creatures (Petra 2026-11-29): one-of-a-kind creatures only the admin can gift. The game builds the creature from this description;
    the server makes sure nobody else can show up as one (see cleanPatch) and shows the persona's own name on the name tag. */
-const PERSONAS = { fyraetia: { name: "Fyraetia", stage: 2, magic: ["worldroot", "phantom"], god: 5, unlit: 5, path: "god" } };
+const PERSONAS = { fyraetia: { name: "Fyraetia", stage: 2, magic: ["worldroot", "supernova", "soul"], god: 5, unlit: 5, path: "god" } };
 const q = {
   userByName: n => one("SELECT * FROM users WHERE name = $1", [n]), userById: id => one("SELECT * FROM users WHERE id = $1", [id]),
   setPw: (salt, hash, id) => run("UPDATE users SET salt = $1, hash = $2 WHERE id = $3", [salt, hash, id]), seen: (t, id) => run("UPDATE users SET last_seen = $1 WHERE id = $2", [t, id]),
@@ -117,6 +117,7 @@ function cleanPatch(c, patch, mine) { const out = {};
     if (k === "t" && typeof v === "string") v = mpFilter(mpClean(v, 32));       /* public room titles */
     if (k === "tt") { v = typeof v === "string" ? mpFilter(mpClean(v, 64)) : null;   /* godhood / Unlit / halfling title under the name tag */
       if (v && /eternal/i.test(v) && /eclipsed/i.test(v) && !(PERSONAS[c.persona] && eKind("E" in patch ? patch.E : (mine || {}).E) === c.persona)) v = null; }   /* both secret steps: only a persona creature (Fyraetia) */
+    if (k === "mg") v = Array.isArray(v) ? v.filter(x => typeof x === "string").slice(0, PERSONAS[c.persona] && eKind("E" in patch ? patch.E : (mine || {}).E) === c.persona ? 3 : 2) : null;   /* 2 magics at most: a third is Fyraetia's alone (Petra 2026-11-30) */
     if (k === "E" && notMine(c, eKind(v))) v = null;
     if (k === "cm" && Array.isArray(v)) v = v.filter(e => !(Array.isArray(e) && notMine(c, eKind(e[1]))));
     if (v === null) { out[k] = null; continue; }
