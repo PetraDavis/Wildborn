@@ -46582,8 +46582,10 @@ const FAM_HEAL_R = 40, FAM_ASK_S = 60;
 const famNewId = () => Math.random().toString(36).slice(2, 10);
 function famNestOpen() { const b = player.baby; return !!(started && !player.dead && b && b.nest && !b.shareOff); }
 /* my nest goes into my room presence: [x, z, floor y or null, species] */
-MP.stateHooks.push(st => { if (famNestOpen() && !isPersonaKind(KIND)) { const b = player.baby; st.ns = [mpR(b.x), mpR(b.z), b.fy == null ? null : mpR(b.fy), KIND]; } });
-function famNestOf(st) { const n = st && st.ns; if (!Array.isArray(n) || !CREATURES[n[3]] || isPersonaKind(n[3]) || !isFinite(+n[0]) || !isFinite(+n[1]) || Math.abs(n[0]) > 6000 || Math.abs(n[1]) > 6000) return null; return { x: +n[0], z: +n[1], fy: n[2] == null || !isFinite(+n[2]) ? null : +n[2], kind: n[3] }; }
+/* persona creatures and starters (Petra 2026-11-30: a starter comes only from the first pick or a trade) never hatch from a nest */
+const famNoNest = k => isPersonaKind(k) || !!(CREATURES[k] && CREATURES[k].starter);
+MP.stateHooks.push(st => { if (famNestOpen() && !famNoNest(KIND)) { const b = player.baby; st.ns = [mpR(b.x), mpR(b.z), b.fy == null ? null : mpR(b.fy), KIND]; } });
+function famNestOf(st) { const n = st && st.ns; if (!Array.isArray(n) || !CREATURES[n[3]] || famNoNest(n[3]) || !isFinite(+n[0]) || !isFinite(+n[1]) || Math.abs(n[0]) > 6000 || Math.abs(n[1]) > 6000) return null; return { x: +n[0], z: +n[1], fy: n[2] == null || !isFinite(+n[2]) ? null : +n[2], kind: n[3] }; }
 function famPeers() { return MP.room ? MP.room.peers().filter(p => !p.sameTab && !p.isMe) : []; }
 function famStName(st) { return mpPeerName(st); }
 
@@ -46621,7 +46623,7 @@ MP_HANDLERS.nn = (peer, d, st) => { const pd = FAM.pending; if (!pd || pd.peer !
   famSay(d[1] === "nonest" ? famStName(st) + " doesn't have a nest right now." : d[1] === "busy" ? famStName(st) + " can't answer right now." : famStName(st) + " said no this time."); };
 /* the nest owner said yes: hatch! */
 MP_HANDLERS.na = (peer, d, st) => { const pd = FAM.pending; if (!pd || pd.peer !== peer || !Array.isArray(d) || d[0] !== pd.rid || started) return; FAM.pending = null;
-  const kind = d[1], nest = famNestOf(st) || (Array.isArray(d[6]) ? famNestOf({ ns: [d[6][0], d[6][1], d[6][2], kind] }) : null); if (!CREATURES[kind] || !nest || typeof d[4] !== "string" || !d[4]) return famSay("Something went wrong. Try again.");
+  const kind = d[1], nest = famNestOf(st) || (Array.isArray(d[6]) ? famNestOf({ ns: [d[6][0], d[6][1], d[6][2], kind] }) : null); if (!CREATURES[kind] || famNoNest(kind) || !nest || typeof d[4] !== "string" || !d[4]) return famSay("Something went wrong. Try again.");
   if (readSlot(pd.slot)) { pd.slot = famEmptySlot(); if (pd.slot < 0) return famSay("Free a slot first."); }
   const fam = [mpClean(d[4], 12), mpFilter(mpClean(d[5], 32)) || "Family"], par = Array.isArray(d[2]) ? d[2].slice(0, 2) : [], baby = famRollBaby(kind, par);
   const a = Math.random() * 6.283, r = 1.2 + Math.random(), x = nest.x + Math.cos(a) * r, z = nest.z + Math.sin(a) * r;
@@ -46642,7 +46644,7 @@ function famRollBaby(kind, parents) { const ok = q => q && typeof q === "object"
 
 /* ---------- the nest owner: someone asks ---------- */
 MP_HANDLERS.nq = (peer, d, st) => { if (!Array.isArray(d) || typeof d[0] !== "string") return; const rid = d[0].slice(0, 12);
-  if (!famNestOpen()) { mpMsg(peer, "nn", [rid, "nonest"]); return; }
+  if (!famNestOpen() || famNoNest(KIND)) { mpMsg(peer, "nn", [rid, "nonest"]); return; }
   FAM.asks = FAM.asks.filter(q => q.peer !== peer); FAM.asks.push({ peer, rid, name: famStName(st), t: performance.now() }); famAskRender(); };
 function famAnswer(yes) { const q = FAM.asks.shift(); if (!q) return; const p = famPeers().find(x => x.peer === q.peer);
   if (!p) { toast("They left the room", "", 2); famAskRender(); return; }
