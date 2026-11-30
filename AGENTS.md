@@ -50,6 +50,7 @@ More detail: `server/README.md`.
 
 - Node 20 or newer, with the `pg` and `ws` packages. Run locally against a local Postgres: `cd server && npm install && DATABASE_URL=postgres://user@localhost/wildborn ADMIN_KEY=some-long-test-key npm start`, then open `http://localhost:8080/admin`. Tables are created on start (`CREATE TABLE IF NOT EXISTS`); add new columns the same safe way.
 - `server/filter.js` is **generated** from the chat filter in `mpchat.js`, so the game and the server block the same words. Regenerate it when the filter changes; don't edit it by hand.
+- **Every browser must connect.** Keep WebSocket compression optional: never set `clientMaxWindowBits` (Safari and Firefox offer plain `permessage-deflate`, and asking for it made `ws` refuse them with HTTP 400). Test a handshake with `Sec-WebSocket-Extensions: permessage-deflate` after touching the WebSocket setup.
 - The server checks what players send: it forces names to the account's username, filters chat and room titles, rate-limits, and caps room sizes. Keep those checks when changing the protocol.
 
 ## Persona creatures (Petra, 2026-11-29)
