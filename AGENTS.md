@@ -83,6 +83,16 @@ More detail: `server/README.md`.
 - Patterns are pinned to the creature's rest pose (vertex attribute `aMP`, or `aR0-3` on instanced parts) so they don't slide when it moves. Busy instanced parts (more than 4 attributes, like Lumivuu's fur) use each copy's own spot instead, because extra attributes pass the GPU's 16-attribute limit.
 - When adding a creature, check every kind still compiles with a mutation on (build it, `__MUT.mutApply(api, {l:6, x:"odd", s:[]})`, render, look for shader errors).
 
+## Subspecies (Petra, 2026-11-30)
+
+- Source piece `subspecies.js`, built in right after `mutations.js`. A creature's subspecies rides in its look: `look.ss` (`gilded`/`frost` = Dispa, `tide` = Dejink).
+- Unlocked by owner-only missions (localStorage `wildborn-subspecies`), picked with Customize on slot cards. Never wild, never on exclusive shop creatures or starters.
+
+## Speed notes (2026-11-30)
+
+- `head.html` gives every 2D canvas `willReadFrequently`, because reading pixels back from painted skins used to freeze the game when some creatures first appeared.
+- `perf.js` keeps every three.js shader program for the whole visit (`keepPrograms`), and `magic.js` prebuilds the spell programs a few seconds into play (`MG_WARM`). Spell effects throw their materials away, so without this every cast rebuilt its shaders.
+
 ## Keeping this file up to date
 
 When you learn something a future agent would otherwise have to ask Petra again (a new rule, a deploy step, a gotcha), add it here in the same pull request, or suggest the addition to Petra.
