@@ -34,7 +34,7 @@ The owner is Petra. These are her standing rules and the facts an agent needs be
 ## The server runs on Railway and deploys from `production`
 
 - Hosted on **Railway** (a project on Petra's dad's account, budget $20/month: usage alert at $10, hard limit at $20).
-- **Railway deploys from the `production` branch**, not `main`. Every push to `production` that touches `server/` redeploys the server.
+- **Railway deploys from the `production` branch**, not `main`. Every push to `production` that touches `server/` redeploys the server, as long as auto-deploy is on in Railway (it was off until 2026-11-30; turning it on does not deploy past pushes).
 - Settings live in `server/railway.json` (Railpack build, `npm start`, health check `GET /health`, restart on failure, **exactly 1 replica**, never sleeps).
 - In the Railway service: Root Directory `/server`, Railway Config File `/server/railway.json`, and the variables `ADMIN_KEY` (secret), `ALLOWED_ORIGINS=https://petradavis.github.io` and `DATABASE_URL=${{Postgres.DATABASE_URL}}`.
 - **Data lives in a Railway Postgres service** (Petra's choice, 2026-11-28): accounts, invite codes, sign-ins (hashed) and settings. It survives rebuilds and redeploys. The game server has no volume and keeps nothing on its own disk. Without `DATABASE_URL` it refuses to start. No bucket.
