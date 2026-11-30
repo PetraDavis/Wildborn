@@ -12,6 +12,8 @@ restart on failure, exactly 1 replica because play-together rooms live in the se
 Source branch `production`, Root Directory `/server`, and Railway Config File `/server/railway.json` (Railway doesn't look inside the Root Directory for it).
 The game server needs no volume; Postgres keeps its own. Variables are set in Railway, not in this file. To release: merge `main` into `production`.
 
+Railway's **auto-deploy** must be switched on for the service (it was off until 2026-11-30, so pushes to `production` did nothing). Turning it on doesn't deploy what was already pushed: push a change under `server/`, or use "Deploy Latest Commit" in Railway. Check a release with a WebSocket handshake that offers `Sec-WebSocket-Extensions: permessage-deflate`: it must answer 101.
+
 The first start makes 10 invite codes; see them on the admin page. `GET /health` returns `{"ok":true}` when the database answers. The tables are created on the first start.
 Opening the server's home page (`/`) sends you to the game website (`GAME_URL`, default `https://petradavis.github.io/Wildborn/`).
 The game connects to `wss://<domain>/ws` (set `WB_SERVER` in the website build).
