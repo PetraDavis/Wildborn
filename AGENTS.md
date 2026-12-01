@@ -91,6 +91,7 @@ More detail: `server/README.md`.
 ## Speed notes (2026-11-30)
 
 - `head.html` gives every 2D canvas `willReadFrequently`, because reading pixels back from painted skins used to freeze the game when some creatures first appeared.
+- Fast graphics (`window.VLOW`, Graphics button) must really lighten the game on slow computers: `perf.js` `modeTick` turns shadows off by wiping the shadow map (no shader rebuild), draws a third of the grass, lowers the pixel ratio and culls far scenery sooner. Petra wants Fast to have no shadows. The paused game redraws only twice a second.
 - `perf.js` keeps every three.js shader program for the whole visit (`keepPrograms`), and `magic.js` prebuilds the spell programs a few seconds into play (`MG_WARM`). Spell effects throw their materials away, so without this every cast rebuilt its shaders.
 
 ## Keeping this file up to date
