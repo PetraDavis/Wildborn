@@ -44480,9 +44480,12 @@ function updateWorld(dt) {
   sky.position.copy(camera.position); stars.position.copy(camera.position); { const deep = !!(player.denAt && player.denAt.extra); sky.visible = stars.visible = !deep; }   // deep in a side tunnel or room the sky can't be seen anyway; any seam shows dark earth instead
 }
 let last = performance.now(), saveT = 0;
+let pauseIdle = 0, pauseDrawn = false;
 function frame(now, fixedDt, noDraw) {
   if (!TEST) requestAnimationFrame(frame);
   const dt = fixedDt || Math.min(0.05, ((now || performance.now()) - last) / 1000); last = now || performance.now(); T += dt;
+  /* paused (Petra 2026-12-01): nothing moves, so redraw only twice a second. On a slow computer the menu buttons then answer at once */
+  if (started && paused && !TEST) { pauseIdle += dt; if (pauseDrawn && pauseIdle < 0.5) return; pauseIdle = 0; pauseDrawn = true; } else pauseDrawn = false;
   if (started && paused) { }
   else if (started) { __pf("player", () => updatePlayer(dt)); try { mpTick(dt); } catch (e) { console.warn('mp', e); } __pf("critters", () => updateCritters(dt)); __pf("flats", () => updateFlats(dt)); saveT += dt; if (saveT > 8) { saveT = 0; __pf("save", save); } }
   else { camYaw += dt * 0.05; fox.update(T, 0, 0, dt, 0); fox.root.position.set(player.x, player.y, player.z); if (typeof prebuildTick === "function") prebuildTick(dt); }
@@ -51086,7 +51089,11 @@ self.WB_HUNTERS = { spawnAll() { PACKS.length = 0; const caves = SHELTERS.filter
       and sharpens again when there is room. Nothing changes on a fast computer.
    3. KEEP SHADERS (Petra 2026-11-30: "magic freeze the game"). Every look on screen needs a small graphics-card program (a shader). Making one can
       freeze the game for a moment, much longer on some computers. Spell effects are thrown away after each cast, and three.js then threw their
-      programs away too, so EVERY cast had to make them again. Here a program, once made, is kept for the whole visit. */
+      programs away too, so EVERY cast had to make them again. Here a program, once made, is kept for the whole visit.
+   4. FAST GRAPHICS THAT HELPS (Petra 2026-12-01: "on a slow computer, pressing the graphics button to make it lower also doesn't work").
+      Fast used to change only the ground texture and the villages. Now it also turns shadows off, draws a third of the grass,
+      lets the picture get less sharp, and stops drawing scenery a little sooner inside the fog. If the game is still very slow on Pretty
+      (picture already at its softest), it switches to Fast once by itself and says so; the player can switch back. */
 (function () {
   const CELL = 72;               /* size of one map square, metres */
   const MIN_N = 48, MIN_SPAN = 160;
@@ -51150,14 +51157,14 @@ self.WB_HUNTERS = { spawnAll() { PACKS.length = 0; const caves = SHELTERS.filter
   /* far squares deep in the fog can't be seen anyway: skip them (things that ignore fog are never skipped) */
   const _w = new THREE.Vector3();
   function farCull() {
-    const fog = scene.fog, d = fog && fog.density ? 2.3 / fog.density : 1e9;   /* about 1% of the colour is left at this distance */
+    const fog = scene.fog, d = fog && fog.density ? (window.VLOW ? 1.7 : 2.3) / fog.density : 1e9;   /* about 1% of the colour is left at this distance */
     const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
     for (const c of live) { const m = c.material, fogOK = Array.isArray(m) ? m.every(q => q.fog !== false) : m.fog !== false; if (!fogOK) { c.visible = true; continue; }
       const s = c.geometry.boundingSphere; _w.copy(s.center).applyMatrix4(c.matrixWorld); c.visible = Math.hypot(_w.x - cx, _w.y - cy, _w.z - cz) - s.radius < d; }
   }
 
   /* auto sharpness */
-  const PR_MAX = Math.min(window.devicePixelRatio || 1, 1.75), PR_MIN = Math.min(PR_MAX, 0.75);
+  const PR_TOP = Math.min(window.devicePixelRatio || 1, 1.75); let PR_MAX = PR_TOP, PR_MIN = Math.min(PR_MAX, 0.75), slowN = 0;
   let pr = PR_MAX, acc = 0, nF = 0, lastT = performance.now(), calm = 0;
   function sharp() {
     const now = performance.now(), dt = now - lastT; lastT = now;
@@ -51167,14 +51174,33 @@ self.WB_HUNTERS = { spawnAll() { PACKS.length = 0; const caves = SHELTERS.filter
     if (ms > 22 && pr > PR_MIN) { pr = Math.max(PR_MIN, pr - 0.25); renderer.setPixelRatio(pr); calm = 0; }
     else if (ms < 14 && pr < PR_MAX) { if (++calm >= 3) { pr = Math.min(PR_MAX, pr + 0.25); renderer.setPixelRatio(pr); calm = 0; } }
     else calm = 0;
+    /* still very slow at the softest picture on Pretty: switch to Fast once (remembered, so it never fights the player's own choice) */
+    if (!window.VLOW && pr <= PR_MIN && ms > 45) { if (++slowN >= 3) { slowN = 0; let done = false; try { done = localStorage.getItem("wildborn-gfx-auto") === "1"; } catch (e) {}
+        if (!done && typeof gfxToggle === "function") { try { localStorage.setItem("wildborn-gfx-auto", "1"); } catch (e) {} gfxToggle(); toast("Switched to Fast graphics", "The game was running slowly. You can switch back with the Graphics button.", 5); } } }
+    else slowN = 0;
   }
+  /* Fast / Pretty: everything that really costs time on a slow computer */
+  let modeNow = null;
+  function modeTick() { const fast = !!window.VLOW; if (fast === modeNow) return;
+    /* shadows (Petra: "it can also get rid of shadows"): Fast stops drawing the shadow picture and wipes it clean, so nothing is shadowed.
+       Turning shadows off the usual way would rebuild every shader in the game at once, a long freeze; this way costs nothing. */
+    try { const SM = renderer.shadowMap;
+      if (fast) { if (!sunL.shadow.map) { SM.needsUpdate = true; return; }   /* the shadow picture is made on the next frame; wipe it then */
+        SM.autoUpdate = false; const cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha(), rt = renderer.getRenderTarget();
+        renderer.setRenderTarget(sunL.shadow.map); renderer.setClearColor(0xffffff, 1); renderer.clear(); renderer.setRenderTarget(rt); renderer.setClearColor(cc, ca); }
+      else SM.autoUpdate = true; } catch (e) { console.warn("shadows", e); }
+    modeNow = fast;
+    try { if (typeof grass !== "undefined" && grass.geometry) grass.geometry.instanceCount = fast ? Math.round(GRASS_N / 3) : GRASS_N; } catch (e) {}
+    PR_MAX = fast ? Math.min(PR_TOP, 1) : PR_TOP; PR_MIN = Math.min(PR_MAX, fast ? 0.5 : 0.75);
+    const np = Math.max(PR_MIN, Math.min(PR_MAX, fast ? Math.min(pr, PR_MAX) : pr)); if (np !== pr || fast) { pr = np; renderer.setPixelRatio(pr); }
+    cullT = 0; }
 
   function keepPrograms() { const P = renderer.info && renderer.info.programs; if (!P) return; for (let i = 0; i < P.length; i++) { const q = P[i]; if (!q.wbKeep) { q.wbKeep = 1; q.usedTimes++; } } }
   let scanT = 0, cullT = 0;
   function tick() { if (!TEST) requestAnimationFrame(tick); const now = performance.now();
-    try { keepPrograms(); if (now - scanT > 2000) { scanT = now; scan(); } if (now - cullT > 200) { cullT = now; farCull(); } if (!TEST) sharp(); } catch (e) { console.warn("speed", e); } }
+    try { keepPrograms(); modeTick(); if (now - scanT > 2000) { scanT = now; scan(); } if (now - cullT > 200) { cullT = now; farCull(); } if (!TEST) sharp(); } catch (e) { console.warn("speed", e); } }
   if (!TEST) requestAnimationFrame(tick);
-  self.WB_SPEED = { scan, farCull, tick, keepPrograms, dbg: () => [...seen].filter(([o,r])=>r.state!=='chunked'&&o.count>200).map(([o,r])=>r.state+' n'+o.count+' moves'+(r.moves||0)+' tris'+((o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3|0)+' '+(o.parent&&o.parent.name||'')+' vis'+o.visible), stats: () => ({ batches: [...seen.values()].filter(r => r.state === "chunked").length, squares: live.length, shown: live.filter(c => c.visible).length, pixelRatio: pr }) };
+  self.WB_SPEED = { scan, farCull, tick, keepPrograms, modeTick, dbg: () => [...seen].filter(([o,r])=>r.state!=='chunked'&&o.count>200).map(([o,r])=>r.state+' n'+o.count+' moves'+(r.moves||0)+' tris'+((o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3|0)+' '+(o.parent&&o.parent.name||'')+' vis'+o.visible), stats: () => ({ batches: [...seen.values()].filter(r => r.state === "chunked").length, squares: live.length, shown: live.filter(c => c.visible).length, pixelRatio: pr }) };
 })();
 
 })();
