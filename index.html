@@ -43013,6 +43013,7 @@ function bClamp(b, x, z, pad) { const TUN_W = b.tw, q = bLocal(b, x, z); if (q.s
   b.extra.forEach((e, i) => { const w = ws[i], u = clamp(w.u, eU0(b), eU1(e)), v = clamp(w.v, -hw, hw); cands.push({ x: b.cx + e.ux * u - e.uz * v, z: b.cz + e.uz * u + e.ux * v });
     const de = Math.hypot(x - e.x, z - e.z) || 1; cands.push({ x: e.x + (x - e.x) / de * (e.R - pad), z: e.z + (z - e.z) / de * (e.R - pad) }); });
   let best = cands[0], bd = 1e9; for (const p of cands) { const d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; best = p; } } return best; }
+let burrowLazy = null; setInterval(() => { try { if (burrowLazy && typeof player !== "undefined") burrowLazy(player.x, player.z); } catch (e) {} }, 300);
 {
   const earthM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide }), backM = new THREE.MeshBasicMaterial({ color: 0x120d09, side: THREE.BackSide, fog: false });
   const cDirt = col("#5a4433"), cDark = col("#3a2c22"), cFloor = col("#6b5240"), cStone = col("#5e5852"), tc = new THREE.Color();
@@ -43049,7 +43050,7 @@ function bClamp(b, x, z, pad) { const TUN_W = b.tw, q = bLocal(b, x, z); if (q.s
     if (Rn > 5.5 || rnd() < 0.35) for (let k = 0; k < Math.round(Rn * 0.8); k++) { const a = rnd() * 6.28, c = mesh(new THREE.OctahedronGeometry((0.2 + rnd() * 0.3) * K, 0), crystM); c.position.set(cx + Math.cos(a) * (R - 0.5 * K), f + (0.25 + rnd() * 1.4) * K, cz + Math.sin(a) * (R - 0.5 * K)); c.scale.y = 2; c.rotation.set(rnd() * 0.6, rnd() * 3, rnd() * 0.6); g.add(c); }
     if (bedHere) { const bp = bedHere, bed = mesh(new THREE.SphereGeometry(1.7, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), bedM); bed.scale.set(1.15 * K, 0.2 * K, K); bed.position.set(bp.x, f, bp.z); g.add(bed);
       for (let k = 0; k < 16; k++) { const a = rnd() * 6.28, r = rnd() * 1.9 * K, lf = mesh(new THREE.CircleGeometry(0.22 * K, 5), leafM); lf.rotation.set(-Math.PI / 2, 0, rnd() * 6); lf.position.set(bp.x + Math.cos(a) * r * 1.1, f + 0.36 * K - r * 0.15, bp.z + Math.sin(a) * r); g.add(lf); } } }
-  burrows.forEach(b => { const TUN_W = b.tw, TUN_H = b.th, K = b.k;
+  function buildBurrow(b) { const TUN_W = b.tw, TUN_H = b.th, K = b.k;
     const pos = [], colr = [], idx = [], g = new THREE.Group(); scene.add(g);
     // Petra: tunnels weren't cut properly where they met the rooms. The whole underground of a burrow is now ONE seamless shape: tunnels and rooms are melted together
     // (a distance field, meshed with surface nets), so every junction is a smooth natural opening with no gaps, slivers or overlapping walls
@@ -43145,7 +43146,17 @@ function bClamp(b, x, z, pad) { const TUN_W = b.tw, q = bLocal(b, x, z); if (q.s
           if (lint) rock(q.x, 0, q.z, W0 * 1.1, 0.6 * K, 0.7 * K, rotY); else rock(q.x, 0, q.z, sz * 1.1, sz, sz); }
         [-1, 1].forEach(side => { for (let j = 0; j < 3; j++) { const q = Pk(k.ue + (0.6 + j * 1.3 + rr() * 0.3) * K, side * (W0 + (0.5 + rr() * 0.3 + j * 0.15) * K)), sz = (0.5 - j * 0.07 + rr() * 0.12) * K; rock(q.x, 0, q.z, sz * 1.1, sz * 0.8, sz); } }); } }
     b.x = b.mx; b.z = b.mz; b.ex = b.mx; b.ez = b.mz;
-  });
+  }
+  /* SPEED (Petra 2026-12-02: "each part only loads if you get within range"): a burrow's tunnels, rooms and decorations are built the first time you
+     come within 170 m, not all at once while the game loads. Each burrow gets the same random numbers it always had (BUR_SEEDS), so the burrows and
+     everything made after them look exactly as before. If the world code above changes, the numbers stop matching and every burrow is built at load
+     like before (slower, never wrong). Re-record the numbers with ?burrowsnow&test: self.__BUR_SEEDS. */
+  const BUR_IN = 1234884110, BUR_OUT = 1284425739, BUR_SEEDS = [1234884110, 184572408, 1648557319, 1751087673, 1179089329, 1998133694, 796219323, 739867916, 1974071760, 1210363427, 203502542, 517520098];
+  if (seed === BUR_IN && BUR_SEEDS.length === burrows.length && !/[?&]burrowsnow/.test(location.search)) {
+    burrows.forEach((b, i) => { b._seed = BUR_SEEDS[i]; b.x = b.mx; b.z = b.mz; b.ex = b.mx; b.ez = b.mz; }); seed = BUR_OUT;
+    burrowLazy = (x, z, all) => { for (const b of burrows) if (!b._built && (all || Math.hypot(b.mx - x, b.mz - z) < 170)) { b._built = true; const keep = seed; seed = b._seed; try { buildBurrow(b); } catch (e) { console.warn("burrow", e); } finally { seed = keep; } if (!all) return; } };
+    self.WB_BURROWS_ALL = () => burrowLazy(0, 0, true);
+  } else { const rec = { in: seed, seeds: [] }; burrows.forEach(b => { rec.seeds.push(seed); buildBurrow(b); b._built = true; }); rec.out = seed; self.__BUR_SEEDS = rec; }
 }
 // a soft moon-glow marker over your home, so you can find it again
 
@@ -44100,7 +44111,7 @@ function updateSky() { updateWeather();
   const pick = i => tc.copy(SKYC.night[i]).lerp(SKYC.day[i], dayK).lerp(SKYC.dusk[i], duskK * (i === 0 ? 0.5 : 1));
   skyU.top.value.copy(pick(0)).convertSRGBToLinear(); skyU.mid.value.copy(pick(1)).convertSRGBToLinear(); skyU.low.value.copy(pick(2)).convertSRGBToLinear();
   skyU.sunDir.value.copy(sunDir); skyU.sunCol.value.set(0xffd8a0).multiplyScalar(ss(-0.1, 0.1, sunY)).convertSRGBToLinear();
-  scene.fog.color.copy(pick(1)).lerp(tc2.set(0x8a92c8), 0.25).convertSRGBToLinear(); scene.fog.density = lerp(0.0048, 0.0072, nightK) * (1 + 0.9 * JK(player.x, player.z)) * (1 - 0.35 * DK(player.x, player.z)) * (1 + 0.5 * FK(player.x, player.z)) * (1 + 0.7 * CK(player.x, player.z)); if (player.inTun) { scene.fog.color.setRGB(0.05, 0.2, 0.24); scene.fog.density = 0.022; }   /* misty jungle */
+  scene.fog.color.copy(pick(1)).lerp(tc2.set(0x8a92c8), 0.25).convertSRGBToLinear(); scene.fog.density = lerp(0.0048, 0.0072, nightK) * (1 + 0.9 * JK(player.x, player.z)) * (1 - 0.35 * DK(player.x, player.z)) * (1 + 0.5 * FK(player.x, player.z)) * (1 + 0.7 * CK(player.x, player.z)); if (window.VLOW) scene.fog.density *= 1.35;   /* Fast graphics (Petra 2026-12-02: make it faster): a little more mist, so less of the far world is drawn */ if (player.inTun) { scene.fog.color.setRGB(0.05, 0.2, 0.24); scene.fog.density = 0.022; }   /* misty jungle */
   stars.material.uniforms.op.value = nightK; stars.material.uniforms.t.value = T;
   const moonDir = new THREE.Vector3(-sunDir.x, -sunDir.y * 0.9 + 0.25, -0.35).normalize();
   const C = camera.position;
@@ -44486,6 +44497,8 @@ function frame(now, fixedDt, noDraw) {
   const dt = fixedDt || Math.min(0.05, ((now || performance.now()) - last) / 1000); last = now || performance.now(); T += dt;
   /* paused (Petra 2026-12-01): nothing moves, so redraw only twice a second. On a slow computer the menu buttons then answer at once */
   if (started && paused && !TEST) { pauseIdle += dt; if (pauseDrawn && pauseIdle < 0.5) return; pauseIdle = 0; pauseDrawn = true; } else pauseDrawn = false;
+  /* menus before you play (creature slots, starter pick, shop): the world behind them only drifts, so 10 pictures a second is plenty and the buttons stay quick */
+  if (!started && !TEST) { pauseIdle += dt; if (pauseIdle < 0.1) return; pauseIdle = 0; }
   if (started && paused) { }
   else if (started) { __pf("player", () => updatePlayer(dt)); try { mpTick(dt); } catch (e) { console.warn('mp', e); } __pf("critters", () => updateCritters(dt)); __pf("flats", () => updateFlats(dt)); saveT += dt; if (saveT > 8) { saveT = 0; __pf("save", save); } }
   else { camYaw += dt * 0.05; fox.update(T, 0, 0, dt, 0); fox.root.position.set(player.x, player.y, player.z); if (typeof prebuildTick === "function") prebuildTick(dt); }
