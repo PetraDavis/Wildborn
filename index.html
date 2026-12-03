@@ -46404,15 +46404,30 @@ const MPC = { seq: 0, mine: [], seen: new Map(), muted: new Set(), log: [], toFa
 /* family chat (Petra 2026-11-28): Tab in the chat box switches between everyone and your family. Family lines only show for players in the same family. */
 function mpChatAdd(name, text, me, fam) { MPC.log.push({ name, text, me, fam, t: performance.now() }); if (MPC.log.length > 40) MPC.log.shift(); mpChatRender(); }
 function mpChatRender() { const el = $("mpChatLog"); if (!el) return; el.innerHTML = ""; const now = performance.now(), open = !$("mpChatIn").hidden;
-  MPC.log.slice(-8).forEach(m => { const age = (now - m.t) / 1000; if (!open && age > 20) return; const d = document.createElement("div"); d.className = "mpMsg"; const b = document.createElement("b"); b.textContent = (m.fam ? "[Family] " : "") + m.name + ": "; if (m.me) b.className = "me"; if (m.fam) { b.style.color = "#ffd76a"; d.style.color = "#fff2c8"; } d.append(b, document.createTextNode(m.text)); if (!open && age > 15) d.style.opacity = Math.max(0, 1 - (age - 15) / 5); el.append(d); }); }
-function mpChatSend(text) { if (!MP.room) return; if (mpPersonal(text)) { mpChatAdd("Wildborn", "Don't share personal info (like phone numbers, addresses, emails, links, or asking where someone lives). Your message wasn't sent.", true); return; } text = mpFilter(text).trim(); if (!text) return; const fm = MPC.toFam && mpMyFam(); MPC.seq++; MPC.mine.push(fm ? [MPC.seq, text, fm[0]] : [MPC.seq, text]); if (MPC.mine.length > 3) MPC.mine.shift(); MP.room.presence({ c: MPC.mine.slice(), cs: MPC.seq }).catch(() => {}); MP.chatBytes = JSON.stringify(MPC.mine).length + 20; mpChatAdd(mpFilter(mpClean(MP.name, 16)) || "Player", text, true, !!fm); }
+  MPC.log.slice(-8).forEach((m, i, L) => { const last = i === L.length - 1, age = last ? 0 : (now - m.t) / 1000; if (!open && age > 20) return;   /* Petra 2026-12-01: the latest message always stays in the corner */ const d = document.createElement("div"); d.className = "mpMsg"; const b = document.createElement("b"); b.textContent = (m.fam ? "[Family] " : "") + m.name + ": "; if (m.me) b.className = "me"; if (m.fam) { b.style.color = "#ffd76a"; d.style.color = "#fff2c8"; } d.append(b, document.createTextNode(m.text)); if (last && !open) d.classList.add("mpLast"); if (!open && age > 15) d.style.opacity = Math.max(0, 1 - (age - 15) / 5); el.append(d); }); }
+function mpChatSend(text) { if (!MP.room) return; if (mpPersonal(text)) { mpChatAdd("Wildborn", "Don't share personal info (like phone numbers, addresses, emails, links, or asking where someone lives). Your message wasn't sent.", true); return; } text = mpFilter(text).trim(); if (!text) return; const fm = MPC.toFam && mpMyFam(); MPC.seq++; MPC.mine.push(fm ? [MPC.seq, text, fm[0]] : [MPC.seq, text]); if (MPC.mine.length > 3) MPC.mine.shift(); MP.room.presence({ c: MPC.mine.slice(), cs: MPC.seq }).catch(() => {}); MP.chatBytes = JSON.stringify(MPC.mine).length + 20; mpChatAdd(mpFilter(mpClean(MP.name, 16)) || "Player", text, true, !!fm); mpBubble("me", text, !!fm); }
 function mpChatTick() { if (!MP.room) return; MP.room.peers().forEach(p => { if (p.sameTab) return; const st = p.presence || {}; const last = MPC.seen.get(p.peer);
     if (last == null) { MPC.seen.set(p.peer, +st.cs || 0); return; } if (!Array.isArray(st.c)) return;   /* someone who just arrived: don't replay their old messages */
     st.c.forEach(m => { if (!Array.isArray(m) || !(+m[0] > MPC.seen.get(p.peer))) return; MPC.seen.set(p.peer, +m[0]); if (MPC.muted.has(p.peer)) return; const myF = mpMyFam(); if (m[2] != null && !(myF && m[2] === myF[0])) return; if (mpPersonal(m[1])) return;   /* someone on an older version sent personal info: don't show it */   /* family line for another family: not for me */
-      mpChatAdd(mpFilter(mpClean(st.n, 16)) || "Player", mpFilter(m[1]), false, m[2] != null); }); }); }
+      mpChatAdd(mpFilter(mpClean(st.n, 16)) || "Player", mpFilter(m[1]), false, m[2] != null); mpBubble(p.peer, mpFilter(m[1]), m[2] != null); }); }); }
+/* chat bubbles (Petra 2026-12-01): what someone says also floats over their creature for a few seconds (family-only lines in gold, only for family) */
+const MPB = new Map();
+function mpBubble(who, text, fam) { if (!text || typeof THREE === "undefined") return; mpBubbleDrop(who); const c = document.createElement("canvas"); c.width = 512; c.height = 192; const g = c.getContext("2d");
+  g.font = "700 30px 'Nunito Sans', sans-serif"; const words = String(text).split(/\s+/), lines = []; let cur = ""; words.forEach(w => { const t = cur ? cur + " " + w : w; if (g.measureText(t).width > 440 && cur) { lines.push(cur); cur = w; } else cur = t; }); if (cur) lines.push(cur);
+  if (lines.length > 3) { lines.length = 3; lines[2] = lines[2].slice(0, Math.max(0, lines[2].length - 1)) + "…"; } const w = Math.min(480, Math.max(...lines.map(l => g.measureText(l).width)) + 40), h = lines.length * 38 + 26, x0 = 256 - w / 2, y0 = 150 - h;
+  g.fillStyle = fam ? "rgba(255,240,200,0.95)" : "rgba(255,255,255,0.95)"; g.strokeStyle = fam ? "#d9a520" : "rgba(30,30,60,0.5)"; g.lineWidth = 4; g.beginPath(); g.roundRect ? g.roundRect(x0, y0, w, h, 22) : g.rect(x0, y0, w, h); g.moveTo(240, y0 + h); g.lineTo(256, y0 + h + 26); g.lineTo(272, y0 + h); g.fill(); g.stroke();
+  g.fillStyle = fam ? "#5a3d00" : "#1d1b33"; g.textAlign = "center"; g.textBaseline = "middle"; lines.forEach((l, i) => g.fillText(l, 256, y0 + 32 + i * 38));
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false })); sp.renderOrder = 1000; scene.add(sp); MPB.set(who, { sp, t: 4 + Math.min(4, String(text).length / 20) }); }
+function mpBubbleDrop(who) { const b = MPB.get(who); if (!b) return; scene.remove(b.sp); b.sp.material.map.dispose(); b.sp.material.dispose(); MPB.delete(who); }
+function mpBubbleTick(dt) { MPB.forEach((b, who) => { b.t -= dt; let pos = null;
+    if (who === "me") { if (started && fox && fox.root) { const top = (mpBubbleTick.h && mpBubbleTick.k === KIND + player.stage) ? mpBubbleTick.h : (mpBubbleTick.k = KIND + player.stage, mpBubbleTick.h = (() => { try { const bx = new THREE.Box3().setFromObject(fox.root); return bx.max.y - bx.min.y; } catch (e) { return 2; } })()); pos = new THREE.Vector3(player.x, player.y + top + 0.6, player.z); } }
+    else { const o = MP.others.get(who); if (o && o.tag && o.tag.visible !== false && o.api) pos = o.tag.position.clone(); }
+    if (!pos || b.t <= 0) { b.sp.visible = !!pos && b.t > 0; if (b.t <= 0) mpBubbleDrop(who); return; }
+    const d = camera.position.distanceTo(pos); pos.y += d * 0.05; b.sp.position.copy(pos); b.sp.scale.set(d * 0.12, d * 0.045, 1); b.sp.visible = d < 140; b.sp.material.opacity = Math.min(1, b.t * 2); }); }
+{ const _mt = mpTick; mpTick = function (dt) { _mt(dt); try { mpBubbleTick(dt); } catch (e) {} }; }
 function mpChatOpen(on) { const inp = $("mpChatIn"); if (!MP.room) { if (on) toast("Join a room to chat", "Press P to play together", 2.5); return; } inp.hidden = !on; if (on) { for (const q in keys) keys[q] = false; try { document.exitPointerLock(); } catch (e) {} inp.value = ""; if (!mpMyFam()) MPC.toFam = false; mpChatPh(); inp.focus(); } else inp.blur(); mpChatRender(); }
 function mpChatPh() { const inp = $("mpChatIn"), f = mpMyFam(); if (!inp) return; inp.placeholder = MPC.toFam && f ? "To your family only... (Tab: to everyone)" : "Say something..." + (f ? " (Tab: to family only)" : " (Enter to send, Esc to close)"); inp.style.boxShadow = MPC.toFam && f ? "0 0 0 2px #ffd76a" : ""; }
-(function mpChatUI() { const d = document.createElement("div"); d.id = "mpChat"; d.innerHTML = '<div id="mpChatLog"></div><input id="mpChatIn" maxlength="160" placeholder="Say something... (Enter to send, Esc to close)" hidden>'; document.body.append(d);
+(function mpChatUI() { { const cs = document.createElement("style"); cs.textContent = "#mpChat .mpMsg.mpLast{background:rgba(10,10,30,.55);border-radius:10px;padding:3px 8px;display:inline-block}"; document.head.append(cs); } const d = document.createElement("div"); d.id = "mpChat"; d.innerHTML = '<div id="mpChatLog"></div><input id="mpChatIn" maxlength="160" placeholder="Say something... (Enter to send, Esc to close)" hidden>'; document.body.append(d);
   const inp = $("mpChatIn"); inp.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Tab") { e.preventDefault(); if (mpMyFam()) { MPC.toFam = !MPC.toFam; mpChatPh(); } } else if (e.key === "Enter") { mpChatSend(inp.value); mpChatOpen(false); } else if (e.key === "Escape") mpChatOpen(false); });
   setInterval(() => { try { mpChatTick(); mpChatRender(); } catch (e) {} }, 400); })();
 
@@ -46692,30 +46707,237 @@ MP.rowBtns.push((peer, st, li) => { const b = document.createElement("button"); 
   b.textContent = TR.with === peer ? "Trading (open)" : asks ? "Trade: they asked" : "Trade"; b.onclick = () => { toggleMP(false); trOpen(peer); }; li.append(b); });
 if (TEST) window.__tr = { TR, askYes: () => $("trAskYes").onclick(), back: () => $("trBack").onclick(), open: trOpen, close: trClose, pick: v => { $("trGive").value = v; $("trGive").onchange(); }, coinsSet: n => { $("trCoins").value = n; $("trCoins").oninput(); }, accept: () => $("trOk").onclick(), get owned() { return owned; }, get coins() { return coins; }, readSlot, theirs: trTheirs, problem: () => trProblem(trTheirs()), offers: trMyOffers };
 
-/* ---------- Play together: hatch in a friend's nest + families (Petra 2026-11-28) ----------
-   - Anyone in the room can ask to hatch in another player's nest (from the creature slots screen). The nest owner must say yes (Y / Backspace).
-   - The baby is the nest owner's species, rolls male or female, and takes each colour/pattern from one of its parents (no shiny chance).
-     Magic chances come from the parents through the magic module's hook self.WB_MAGIC_INHERIT(parents).
-   - The baby joins the nest owner's family. Families: family name above members, family-only chat (Tab in the chat box),
-     family on the map, a little extra healing near family, family can't bite each other, and anyone can leave.
-   - The nest must be the owner's own. It disappears when the owner leaves the room, and when the owner dies (until they lay a new egg in a new nest).
-   A family lives on the creature's save (slot field fam = [id, name]), so it survives the parent dying. */
-const FAM = { asks: [], pending: null, nests: new Map(), mapT: 0, healTold: false, leaveArm: false, sig: "" };
-const FAM_HEAL_R = 40, FAM_ASK_S = 60;
-/* the family is saved with each creature */
-{ const _us = useSlot; useSlot = function (n, kind) { _us(n, kind); const d = readSlot(n); player.fam = d && Array.isArray(d.fam) && typeof d.fam[0] === "string" ? [String(d.fam[0]).slice(0, 12), String(d.fam[1] || "Family").slice(0, 32)] : null; }; }
-{ const _sv = save; save = function () { _sv(); try { const d = JSON.parse(localStorage.getItem(SAVE_KEY) || "null"); if (d) { if (player.fam) d.fam = player.fam; else delete d.fam; localStorage.setItem(SAVE_KEY, JSON.stringify(d)); } } catch (e) {} }; }
+/* ---------- Clan flags (Petra 2026-12-01): a preset design + two colours + an emblem with its own colour ----------
+   A flag is [design, colour 1, colour 2, emblem, emblem colour] (all small numbers), so it fits in a player's presence. */
+const FLAG_COLS = [
+  ["Snow", "#f4f1ea"], ["Ash", "#8d8a99"], ["Night", "#1d1b33"], ["Ember red", "#c8372d"], ["Rose", "#e77fa6"], ["Sunset", "#ee7a2e"],
+  ["Gold", "#f2c23a"], ["Honey", "#b9873a"], ["Moss", "#5f8b3a"], ["Fern", "#2f6b47"], ["Lagoon", "#25a7a0"], ["Sky", "#5fb4ea"],
+  ["Deep sea", "#1f4e93"], ["Twilight", "#6a4fb3"], ["Lilac", "#b493e0"], ["Earth", "#6b4329"]];
+const FLAG_DESIGNS = ["Plain", "Two bands", "Two halves", "Three bands", "Three stripes", "Side cross", "Middle cross", "Diagonal", "Crossed", "Quarters",
+  "Border", "Arrow", "Big circle", "Many stripes", "Diamond", "Waves"];
+const FLAG_EMBLEMS = ["None", "Star", "Moon", "Sun", "Heart", "Paw", "Leaf", "Flame", "Drop", "Crown", "Mountain", "Tree", "Claws", "Snowflake", "Eye", "Feather",
+  "Lightning", "Flower", "Mushroom", "Acorn", "Fish", "Bird", "Wing", "Antlers", "Bone", "Shell", "Spiral", "Shield", "Butterfly", "Cloud", "Gem", "Hoofprints"];
+const FLAG_DEFAULT = [1, 13, 6, 5, 0];
+function flagClean(f) { const n = (v, m, d) => { v = v | 0; return v >= 0 && v < m ? v : d; };
+  if (!Array.isArray(f)) return FLAG_DEFAULT.slice(); return [n(f[0], FLAG_DESIGNS.length, 1), n(f[1], FLAG_COLS.length, 13), n(f[2], FLAG_COLS.length, 6), n(f[3], FLAG_EMBLEMS.length, 0), n(f[4], FLAG_COLS.length, 0)]; }
+/* paint a flag into a 2D canvas context at x, y, w × h */
+function flagDraw(g, x, y, w, h, f) { f = flagClean(f); const A = FLAG_COLS[f[1]][1], B = FLAG_COLS[f[2]][1], E = FLAG_COLS[f[4]][1], d = f[0];
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); g.fillStyle = A; g.fillRect(x, y, w, h); g.fillStyle = B;
+  const poly = (...p) => { g.beginPath(); for (let i = 0; i < p.length; i += 2) g[i ? "lineTo" : "moveTo"](x + p[i] * w, y + p[i + 1] * h); g.closePath(); g.fill(); };
+  let ecx = 0.5, ecy = 0.5, er = 0.3;
+  if (d === 1) poly(0, .5, 1, .5, 1, 1, 0, 1);
+  else if (d === 2) poly(.5, 0, 1, 0, 1, 1, .5, 1);
+  else if (d === 3) poly(0, 1 / 3, 1, 1 / 3, 1, 2 / 3, 0, 2 / 3);
+  else if (d === 4) poly(1 / 3, 0, 2 / 3, 0, 2 / 3, 1, 1 / 3, 1);
+  else if (d === 5) { poly(.28, 0, .4, 0, .4, 1, .28, 1); poly(0, .42, 1, .42, 1, .58, 0, .58); ecx = .17; ecy = .21; er = .15; }
+  else if (d === 6) { poly(.44, 0, .56, 0, .56, 1, .44, 1); poly(0, .42, 1, .42, 1, .58, 0, .58); er = .2; }
+  else if (d === 7) poly(1, 0, 1, 1, 0, 1);
+  else if (d === 8) { g.strokeStyle = B; g.lineWidth = Math.min(w, h) * 0.16; g.beginPath(); g.moveTo(x, y); g.lineTo(x + w, y + h); g.moveTo(x + w, y); g.lineTo(x, y + h); g.stroke(); er = .22; }
+  else if (d === 9) { poly(.5, 0, 1, 0, 1, .5, .5, .5); poly(0, .5, .5, .5, .5, 1, 0, 1); }
+  else if (d === 10) { const b = Math.min(w, h) * 0.12; g.fillRect(x, y, w, b); g.fillRect(x, y + h - b, w, b); g.fillRect(x, y, b, h); g.fillRect(x + w - b, y, b, h); er = .26; }
+  else if (d === 11) { poly(0, 0, .45, .5, 0, 1); ecx = .16; er = .14; }
+  else if (d === 12) { g.beginPath(); g.arc(x + w / 2, y + h / 2, Math.min(w, h) * 0.36, 0, 7); g.fill(); er = .24; }
+  else if (d === 13) { for (let i = 1; i < 9; i += 2) poly(0, i / 9, 1, i / 9, 1, (i + 1) / 9, 0, (i + 1) / 9); }
+  else if (d === 14) { poly(.5, .08, .92, .5, .5, .92, .08, .5); er = .22; }
+  else if (d === 15) { g.beginPath(); g.moveTo(x, y + h * .55); for (let i = 0; i <= 24; i++) { const t = i / 24; g.lineTo(x + t * w, y + h * (.55 + Math.sin(t * Math.PI * 3) * .07)); } g.lineTo(x + w, y + h); g.lineTo(x, y + h); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(x, y + h * .78); for (let i = 0; i <= 24; i++) { const t = i / 24; g.lineTo(x + t * w, y + h * (.78 + Math.sin(t * Math.PI * 3 + 1.5) * .05)); } g.lineTo(x + w, y + h); g.lineTo(x, y + h); g.closePath(); g.fillStyle = A; g.fill(); ecy = .3; er = .2; }
+  if (f[3]) flagEmblem(g, f[3], x + ecx * w, y + ecy * h, er * Math.min(w, h) * 1.25, E, A);
+  g.restore(); }
+/* the emblem, centred at cx, cy and about r tall */
+function flagEmblem(g, e, cx, cy, r, col, bg) { g.save(); g.translate(cx, cy); g.scale(r, r); g.fillStyle = col; g.strokeStyle = col; g.lineJoin = "round"; g.lineCap = "round";
+  const P = (...p) => { g.beginPath(); for (let i = 0; i < p.length; i += 2) g[i ? "lineTo" : "moveTo"](p[i], p[i + 1]); g.closePath(); g.fill(); };
+  const C = (x, y, rr) => { g.beginPath(); g.ellipse(x, y, rr, rr, 0, 0, 7); g.fill(); };
+  if (e === 1) { g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? .4 : .95; g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } g.closePath(); g.fill(); }
+  else if (e === 2) { g.beginPath(); g.arc(0, 0, .85, 0, Math.PI * 2); g.clip(); g.beginPath(); g.rect(-1, -1, 2, 2); g.arc(.4, -.22, .68, 0, Math.PI * 2); g.fill("evenodd"); }
+  else if (e === 3) { C(0, 0, .45); g.lineWidth = .14; for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; g.beginPath(); g.moveTo(Math.cos(a) * .62, Math.sin(a) * .62); g.lineTo(Math.cos(a) * .95, Math.sin(a) * .95); g.stroke(); } }
+  else if (e === 4) { g.beginPath(); g.moveTo(0, .85); g.bezierCurveTo(-1.1, .1, -.75, -.95, 0, -.4); g.bezierCurveTo(.75, -.95, 1.1, .1, 0, .85); g.fill(); }
+  else if (e === 5) { g.beginPath(); g.ellipse(0, .35, .5, .42, 0, 0, 7); g.fill(); C(-.62, -.15, .2); C(-.24, -.55, .21); C(.24, -.55, .21); C(.62, -.15, .2); }
+  else if (e === 6) { g.beginPath(); g.moveTo(0, -.95); g.bezierCurveTo(.85, -.5, .7, .45, 0, .75); g.bezierCurveTo(-.7, .45, -.85, -.5, 0, -.95); g.fill(); g.strokeStyle = bg; g.lineWidth = .08; g.beginPath(); g.moveTo(0, -.7); g.lineTo(0, .95); g.stroke(); g.strokeStyle = col; g.lineWidth = .1; g.beginPath(); g.moveTo(0, .72); g.lineTo(0, 1); g.stroke(); }
+  else if (e === 7) { g.beginPath(); g.moveTo(0, -1); g.bezierCurveTo(.5, -.4, .75, -.1, .7, .3); g.bezierCurveTo(.65, .75, .3, .95, 0, .95); g.bezierCurveTo(-.3, .95, -.65, .75, -.7, .3); g.bezierCurveTo(-.72, -.05, -.45, -.25, -.35, -.55); g.bezierCurveTo(-.2, -.3, -.1, -.3, -.05, -.45); g.bezierCurveTo(0, -.65, -.05, -.8, 0, -1); g.fill();
+    g.fillStyle = bg; g.globalAlpha = .45; g.beginPath(); g.moveTo(0, -.1); g.bezierCurveTo(.3, .2, .35, .45, .3, .6); g.bezierCurveTo(.2, .85, -.2, .85, -.3, .6); g.bezierCurveTo(-.35, .4, -.2, .2, 0, -.1); g.fill(); }
+  else if (e === 8) { g.beginPath(); g.moveTo(0, -1); g.bezierCurveTo(.3, -.5, .7, -.05, .7, .3); g.arc(0, .3, .7, 0, Math.PI); g.bezierCurveTo(-.7, -.05, -.3, -.5, 0, -1); g.fill(); }
+  else if (e === 9) { P(-.85, .55, -.85, -.35, -.45, .05, 0, -.6, .45, .05, .85, -.35, .85, .55); g.fillRect(-.85, .65, 1.7, .22); C(-.85, -.45, .12); C(0, -.72, .13); C(.85, -.45, .12); }
+  else if (e === 10) { P(-1, .8, -.25, -.7, .1, -.05, .35, -.4, 1, .8); g.fillStyle = bg; P(-.25, -.7, -.43, -.35, -.3, -.25, -.18, -.4, -.06, -.25); }
+  else if (e === 11) { P(0, -1, .55, -.25, .3, -.25, .75, .4, -.75, .4, -.3, -.25, -.55, -.25); g.fillRect(-.13, .4, .26, .55); }
+  else if (e === 12) { for (let i = -1; i <= 1; i++) { g.beginPath(); g.moveTo(i * .42 - .12, -.9); g.quadraticCurveTo(i * .42 + .25, -.1, i * .42 - .05, .9); g.quadraticCurveTo(i * .42 + .05, -.1, i * .42 - .12, -.9); g.fill(); } }
+  else if (e === 13) { g.lineWidth = .13; for (let i = 0; i < 6; i++) { g.save(); g.rotate(i * Math.PI / 3); g.beginPath(); g.moveTo(0, 0); g.lineTo(0, -.95); g.moveTo(0, -.55); g.lineTo(-.25, -.78); g.moveTo(0, -.55); g.lineTo(.25, -.78); g.stroke(); g.restore(); } }
+  else if (e === 14) { g.beginPath(); g.moveTo(-1, 0); g.quadraticCurveTo(0, -.85, 1, 0); g.quadraticCurveTo(0, .85, -1, 0); g.fill(); g.fillStyle = bg; C(0, 0, .36); g.fillStyle = col; C(0, 0, .2); }
+  else if (e === 15) { g.rotate(.5); g.beginPath(); g.moveTo(0, -1); g.bezierCurveTo(.5, -.6, .45, .4, 0, .75); g.bezierCurveTo(-.45, .4, -.5, -.6, 0, -1); g.fill(); g.strokeStyle = bg; g.lineWidth = .07; g.beginPath(); g.moveTo(0, -.8); g.lineTo(0, .7);
+    for (let i = 0; i < 5; i++) { const yy = -.55 + i * .25; g.moveTo(0, yy); g.lineTo(-.3, yy - .15); g.moveTo(0, yy); g.lineTo(.3, yy - .15); } g.stroke(); g.strokeStyle = col; g.lineWidth = .08; g.beginPath(); g.moveTo(0, .7); g.lineTo(0, 1); g.stroke(); }
+  else if (e === 16) P(.2, -1, -.55, .1, -.05, .1, -.25, 1, .55, -.15, .05, -.15, .4, -1);
+  else if (e === 17) { for (let i = 0; i < 5; i++) { g.save(); g.rotate(i * Math.PI * 2 / 5); g.beginPath(); g.ellipse(0, -.5, .3, .45, 0, 0, 7); g.fill(); g.restore(); } g.fillStyle = bg; C(0, 0, .26); g.fillStyle = col; C(0, 0, .14); }
+  else if (e === 18) { g.beginPath(); g.moveTo(-.95, -.05); g.bezierCurveTo(-.9, -.95, .9, -.95, .95, -.05); g.closePath(); g.fill(); g.fillRect(-.22, -.1, .44, 1); g.fillStyle = bg; C(-.4, -.4, .13); C(.15, -.55, .1); C(.5, -.3, .11); }
+  else if (e === 19) { g.beginPath(); g.ellipse(0, .25, .55, .65, 0, 0, 7); g.fill(); g.beginPath(); g.moveTo(-.75, -.2); g.bezierCurveTo(-.7, -.75, .7, -.75, .75, -.2); g.closePath(); g.fill(); g.lineWidth = .14; g.beginPath(); g.moveTo(0, -.6); g.quadraticCurveTo(.1, -.85, .3, -.95); g.stroke(); g.fillStyle = bg; g.globalAlpha = .4; g.fillRect(-.75, -.25, 1.5, .08); }
+  else if (e === 20) { g.beginPath(); g.ellipse(-.15, 0, .65, .42, 0, 0, 7); g.fill(); P(.4, 0, .95, -.45, .95, .45); g.fillStyle = bg; C(-.5, -.08, .08); }
+  else if (e === 21) { g.beginPath(); g.moveTo(-1, -.1); g.quadraticCurveTo(-.5, -.75, 0, -.05); g.quadraticCurveTo(.5, -.75, 1, -.1); g.quadraticCurveTo(.5, -.35, 0, .3); g.quadraticCurveTo(-.5, -.35, -1, -.1); g.fill(); C(0, .1, .2); }
+  else if (e === 22) { g.beginPath(); g.moveTo(-.85, .7); g.bezierCurveTo(-.9, -.2, -.2, -.9, .95, -.85); g.bezierCurveTo(.7, -.5, .8, -.4, .55, -.25); g.bezierCurveTo(.7, -.1, .6, 0, .35, .1); g.bezierCurveTo(.45, .3, .3, .4, .05, .45); g.bezierCurveTo(.05, .6, -.3, .75, -.85, .7); g.fill(); }
+  else if (e === 23) { g.lineWidth = .14; [-1, 1].forEach(sd => { g.beginPath(); g.moveTo(sd * .12, .9); g.quadraticCurveTo(sd * .2, .1, sd * .75, -.9); g.moveTo(sd * .3, .15); g.lineTo(sd * .8, -.15); g.moveTo(sd * .5, -.4); g.lineTo(sd * .3, -.85); g.moveTo(sd * .22, .45); g.lineTo(sd * .55, .5); g.stroke(); }); }
+  else if (e === 24) { g.save(); g.rotate(-.7); g.fillRect(-.6, -.12, 1.2, .24); C(-.65, -.18, .2); C(-.65, .18, .2); C(.65, -.18, .2); C(.65, .18, .2); g.restore(); }
+  else if (e === 25) { g.beginPath(); g.moveTo(0, .85); g.lineTo(-.95, -.15); g.quadraticCurveTo(0, -1.2, .95, -.15); g.closePath(); g.fill(); g.strokeStyle = bg; g.lineWidth = .07; g.beginPath(); for (let i = -2; i <= 2; i++) { g.moveTo(0, .8); g.lineTo(i * .36, -.55 + Math.abs(i) * .12); } g.stroke(); }
+  else if (e === 26) { g.lineWidth = .15; g.beginPath(); for (let t = 0; t < 14; t += .2) { const rr = .06 * t; g.lineTo(Math.cos(t) * rr, Math.sin(t) * rr); } g.stroke(); }
+  else if (e === 27) { g.beginPath(); g.moveTo(0, -.95); g.lineTo(.8, -.65); g.bezierCurveTo(.8, .2, .4, .7, 0, .95); g.bezierCurveTo(-.4, .7, -.8, .2, -.8, -.65); g.closePath(); g.fill(); g.fillStyle = bg; g.globalAlpha = .45; P(0, -.75, .6, -.5, .6, -.05, 0, -.05); P(0, -.05, -.6, -.05, -.45, .45, 0, .75); }
+  else if (e === 28) { [-1, 1].forEach(sd => { g.beginPath(); g.ellipse(sd * .45, -.3, .45, .5, sd * .4, 0, 7); g.fill(); g.beginPath(); g.ellipse(sd * .35, .45, .3, .35, -sd * .3, 0, 7); g.fill(); }); g.fillStyle = bg; g.fillRect(-.09, -.6, .18, 1.3); g.fillStyle = col; g.fillRect(-.06, -.55, .12, 1.2); g.lineWidth = .06; g.beginPath(); g.moveTo(0, -.55); g.lineTo(-.25, -.95); g.moveTo(0, -.55); g.lineTo(.25, -.95); g.stroke(); }
+  else if (e === 29) { C(-.45, .15, .4); C(.05, -.2, .5); C(.5, .15, .38); g.fillRect(-.45, .15, .95, .4); C(-.45, .25, .3); C(.5, .25, .3); }
+  else if (e === 30) { P(-.55, -.6, .55, -.6, .9, -.15, 0, .9, -.9, -.15); g.fillStyle = bg; g.globalAlpha = .4; P(-.55, -.6, -.2, -.15, .2, -.15, .55, -.6); P(-.9, -.15, .9, -.15, 0, .9); g.globalAlpha = .7; P(-.2, -.15, .2, -.15, 0, .9); }
+  else if (e === 31) { const hoof = (x, y, a) => { g.save(); g.translate(x, y); g.rotate(a); g.beginPath(); g.ellipse(-.13, 0, .11, .22, -.15, 0, 7); g.fill(); g.beginPath(); g.ellipse(.13, 0, .11, .22, .15, 0, 7); g.fill(); g.restore(); }; hoof(-.45, .55, -.2); hoof(.1, .15, -.2); hoof(-.25, -.3, -.2); hoof(.35, -.7, -.2); }
+  g.restore(); }
+/* ---------- Play together: families by invite, clans, flags and building (Petra 2026-12-01) ----------
+   A family lives only in the room (Petra): leaving the room leaves the family. Dying or going to the menu doesn't.
+   - Anyone can start a family and is its FOUNDER. The founder names the clan (like a last name), makes its flag, invites players freely,
+     changes roles, removes members, lets other players through the family's walls, and can hand the family to someone else.
+     Other members ask the founder to let someone in. An invited player has to say yes. Up to 12 members.
+   - Roles are labels on the name tag that everyone sees: Mom, Dad, Parent, Child, Big sibling, Little sibling, Grandparent, Aunt, Uncle, Cousin.
+     Each player picks their own, but the founder can change anyone's.
+   - If the founder leaves the room, the member who joined first becomes the founder. The family ends when its last member leaves.
+   - Family members build walls, banners and beds, sized to the creature that builds them (40 pieces each). Walls stop every other player and every
+     animal; family members and players the founder allows walk through. Banners show the flag and mark the clan's territory: anyone who walks in
+     gets a message. Sleeping on a family bed heals faster. A player's pieces go away when they leave the family or the room.
+   - Hatching in a friend's nest still works: the baby joins the nest owner's family as a Child.
+   How it travels: the founder's presence carries the family (fr = [id, clan name, flag, members [[peer, role, joined]], allowed peers]).
+   You are in a family only while its founder lists you, so nobody can fake one. Each member also sends fam = [id, name, role, flag, own peer],
+   and their pieces in fb = [[kind, x, y, z, angle, size], ...]. */
+const FAM_ROLES = ["Mom", "Dad", "Parent", "Child", "Big sibling", "Little sibling", "Grandparent", "Aunt", "Uncle", "Cousin"];
+const FAM_MAX = 12, FAM_PIECES = 40, FAM_HEAL_R = 40, FAM_ASK_S = 60, FAM_INV_S = 60;
+const FAM_KINDS = [["Wall", "Stops other players and animals. Your family walks through."], ["Banner", "Shows your flag and marks your territory."], ["Bed", "A soft patch: your family heals faster sleeping on it."]];
+const FAM = { asks: [], pending: null, nests: new Map(), mapT: 0, healTold: false, leaveArm: false, sig: "",
+  ro: null, me: null, leftId: "", leftT: 0, joinT: 0, inv: [], out: new Map(), reqs: [], rosters: new Map(), flagOf: new Map(), flagSig: "",
+  mine: [], meshes: new Map(), walls: [], banners: [], beds: [], build: null, ghost: null, ghostKey: "", terr: "", terrT: 0, bedTold: false, hCache: {}, panelSig: "", flagEdit: null };
+const famRole = r => FAM_ROLES.includes(r) ? r : "Child";
 const famNewId = () => Math.random().toString(36).slice(2, 10);
+const famNow = () => performance.now();
+const famClanName = s => mpFilter(mpClean(String(s || "").replace(/\s+clan$/i, ""), 20)).trim() || "Wild";
+/* Petra: the founder types a name like a last name ("Moonfang") and the game adds "clan" */
+const famClanTitle = n => n + " clan";
+/* clan jobs (Petra 2026-12-01): each member picks one, the founder can change it. Spellcasters must have magic. At most 2 Healers.
+   Guard: +10% attack. Scout: more stamina and speed. Guards and Scouts get a warning when someone walks into the territory while they are in it. */
+const FAM_JOBS = ["", "Second-in-command", "Elder", "Guard", "Scout", "Healer", "Forager", "Spellcaster", "Messenger"], FAM_JOB_MAX = { Healer: 2, "Second-in-command": 1 };
+const FAM_JOB_TXT = { Guard: "You bite 10% harder, and you get a warning when someone walks into your territory while you're in it.", Scout: "You run faster and longer, and you get a warning when someone walks into your territory while you're in it.", Healer: "Hold X to heal family members near you over a few seconds.", Forager: "Food you eat when you're already full goes into a pouch, and family near you who get hungry eat from it.", Spellcaster: "A title for creatures with magic, so others know to fear you.", "Second-in-command": "You can invite players and take members out, like the founder.", Elder: "You can say yes or no when members ask to let someone in, and write letters.", Messenger: "You carry letters from your founder, Second-in-command or Elders. Nobody can bite you while you carry one, and you can't bite players either." };
+const famCanInvite = () => !!FAM.ro || !!(FAM.me && FAM.me.job === "Second-in-command");
+const famCanApprove = () => famCanInvite() || !!(FAM.me && FAM.me.job === "Elder");
+const famJob = j => FAM_JOBS.includes(j) ? j : "";
+function famHasMagic() { const l = window.__MG && window.__MG.MG && window.__MG.MG.list; return Array.isArray(l) && l.length > 0; }
+function famJobFull(ro, job, peer) { const mx = FAM_JOB_MAX[job]; return !!mx && ro.mem.filter(m => m[3] === job && m[0] !== peer).length >= mx; }
+/* old saves kept a family on the creature: families are only in the room now */
+{ const _sv = save; save = function () { _sv(); try { const d = JSON.parse(localStorage.getItem(SAVE_KEY) || "null"); if (d && d.fam) { delete d.fam; localStorage.setItem(SAVE_KEY, JSON.stringify(d)); } } catch (e) {} }; }
+function famPeers() { return MP.room ? MP.room.peers().filter(p => !p.sameTab && !p.isMe) : []; }
+function famStName(st) { return mpPeerName(st); }
+function famPeerName(peer) { if (peer === mpMyPeer()) return mpClean(MP.name, 16) || "You"; const p = famPeers().find(q => q.peer === peer); return p ? famStName(p.presence || {}) : "Someone"; }
+function famHere(peer) { return peer === mpMyPeer() || famPeers().some(p => p.peer === peer); }
+
+/* ---------- who is in which family ---------- */
+function famFrOf(st) { const f = st && st.fr; if (!Array.isArray(f) || typeof f[0] !== "string" || !f[0] || !Array.isArray(f[3])) return null;
+  const mem = f[3].filter(m => Array.isArray(m) && typeof m[0] === "string").slice(0, FAM_MAX).map(m => [m[0].slice(0, 60), famRole(m[1]), +m[2] || 0, famJob(m[3])]);
+  return { id: mpClean(f[0], 12), name: famClanName(f[1]), flag: flagClean(f[2]), mem, al: Array.isArray(f[4]) ? f[4].filter(x => typeof x === "string").slice(0, 40) : [], rq: Array.isArray(f[5]) ? f[5].filter(q => Array.isArray(q) && typeof q[0] === "string" && typeof q[1] === "string").slice(0, 10) : [] }; }
+function famView() { const me = mpMyPeer(); FAM.rosters.clear(); if (!MP.room || !me) return;
+  if (FAM.ro) FAM.rosters.set(FAM.ro.id, { fp: me, fr: FAM.ro });
+  famPeers().forEach(p => { const fr = famFrOf(p.presence); if (fr && fr.mem.some(m => m[0] === p.peer) && !FAM.rosters.has(fr.id)) FAM.rosters.set(fr.id, { fp: p.peer, fr }); }); }
+/* another player's family, checked against their founder's list: [id, "Role · Clan", role, flag, clan name, founder peer] */
+mpFamOf = function (st) { const f = st && st.fam; if (!Array.isArray(f) || typeof f[0] !== "string" || typeof f[4] !== "string") return null;
+  const r = FAM.rosters.get(f[0]); if (!r) return null; const m = r.fr.mem.find(q => q[0] === f[4]); if (!m) return null;
+  const label = m[1] + (m[3] ? " · " + m[3] : "") + " · " + famClanTitle(r.fr.name); FAM.flagOf.set(label, r.fr.flag); return [r.fr.id, label, m[1], r.fr.flag, famClanTitle(r.fr.name), r.fp, m[3]]; };
+function famLabel() { return FAM.me ? FAM.me.role + (FAM.me.job ? " · " + FAM.me.job : "") + " · " + famClanTitle(FAM.me.name) : ""; }
+function famIsFounder() { return !!FAM.ro; }
+function famMyRoster() { const r = FAM.me && FAM.rosters.get(FAM.me.id); return r ? r.fr : null; }
+function famSync() { const me = mpMyPeer(), now = famNow(); if (!MP.room || !me) return; famView();
+  if (FAM.ro) { const ro = FAM.ro; ro.mem = ro.mem.filter(m => famHere(m[0])); if (!ro.mem.some(m => m[0] === me)) ro.mem.unshift([me, FAM.me ? FAM.me.role : "Parent", Date.now(), ""]);
+    ro.al = ro.al.filter(famHere); { const mj = ro.mem.find(m => m[0] === me); if (mj && mj[3] === "Spellcaster" && started && !famHasMagic()) mj[3] = ""; } ro.mem.sort((a, b) => a[2] - b[2]);
+    FAM.out.forEach((o, rid) => { if (now - o.t > FAM_INV_S * 1000 || !famHere(o.peer)) FAM.out.delete(rid); });
+    FAM.reqs = FAM.reqs.filter(q => now - q.t < 600000 && famHere(q.from) && famHere(q.for) && !ro.mem.some(m => m[0] === q.for));
+    const mine = ro.mem.find(m => m[0] === me); const was = FAM.me; FAM.me = { id: ro.id, name: ro.name, flag: ro.flag, role: mine[1], job: mine[3] || "", fp: me, t: now, last: JSON.parse(JSON.stringify(ro)) };
+    if (!was || was.id !== ro.id) famJoined(); famView(); famAfterSync(); return; }
+  let found = null; FAM.rosters.forEach(r => { if (!found && r.fr.mem.some(m => m[0] === me) && !(r.fr.id === FAM.leftId && now - FAM.leftT < 15000)) found = r; });
+  if (found) { const mm = found.fr.mem.find(m => m[0] === me), role = mm[1], was = FAM.me; FAM.me = { id: found.fr.id, name: found.fr.name, flag: found.fr.flag, role, job: mm[3] || "", fp: found.fp, t: now, last: JSON.parse(JSON.stringify(found.fr)) };
+    if (!was || was.id !== found.fr.id) famJoined(); FAM.joinT = 0; famAfterSync(); return; }
+  if (FAM.me) { const r = FAM.rosters.get(FAM.me.id), fpHere = famHere(FAM.me.fp);
+    if (r && fpHere && r.fp === FAM.me.fp) { famDrop("removed"); }   /* my founder still lists the family, without me */
+    else if (!fpHere) { const left = FAM.me.last.mem.filter(m => m[0] !== FAM.me.fp && famHere(m[0])).sort((a, b) => a[2] - b[2]);   /* the founder left: the first one to join takes over */
+      if (left.length && left[0][0] === me) { FAM.ro = { id: FAM.me.id, name: FAM.me.name, flag: FAM.me.flag, mem: left, al: FAM.me.last.al || [] }; toast("You're the founder now", famPeerName(FAM.me.fp) + " left, so the " + famClanTitle(FAM.me.name) + " is yours to lead.", 5); famSync(); return; } }
+    if (FAM.me && now - FAM.me.t > 7000) famDrop("gone"); }
+  famAfterSync(); }
+function famAfterSync() { player.fam = FAM.me ? [FAM.me.id, famLabel()] : null;
+  let sig = ""; FAM.rosters.forEach(r => { sig += r.fr.id + JSON.stringify(r.fr.flag) + r.fr.name; }); if (sig !== FAM.flagSig) { FAM.flagSig = sig; MP.others.forEach(o => { o.tagName = ""; }); FAM.nests.forEach(n => { n.name = ""; }); } }
+function famJoined() { const f = FAM.me; FAM.leftId = ""; if (!f) return; if (!FAM.ro || FAM.ro.mem.length > 1) toast("You're in the " + famClanTitle(f.name) + "!", "You're " + f.role + ". Family members chat privately (Tab in the chat box), can't bite each other, heal faster together and can build.", 6);
+  mpRender(); }
+function famDrop(why) { const f = FAM.me; FAM.me = null; FAM.ro = null; FAM.mine = []; FAM.build = null; famBuildHud(); player.fam = null; FAM.reqs = []; FAM.out.clear();
+  if (f && why === "removed") toast("You're no longer in the " + famClanTitle(f.name), "The founder took you out of the family.", 5);
+  else if (f && why === "gone") toast("The " + famClanTitle(f.name) + " ended", "", 4);
+  else if (f && why === "left") toast("You left the " + famClanTitle(f.name), "", 3);
+  mpRender(); }
+function famReset() { FAM.me = null; FAM.ro = null; FAM.mine = []; FAM.build = null; FAM.inv = []; FAM.out.clear(); FAM.reqs = []; FAM.rosters.clear(); FAM.terr = ""; player.fam = null; try { famBuildHud(); famInvRender(); } catch (e) {} }
+{ const _l = mpLeave; mpLeave = async function (q) { famReset(); return _l(q); }; }
+MP.stateHooks.push(st => { const me = mpMyPeer();
+  st.fam = FAM.me && me ? [FAM.me.id, FAM.me.name, FAM.me.role, FAM.me.flag, me] : null;
+  st.fr = FAM.ro ? [FAM.ro.id, FAM.ro.name, FAM.ro.flag, FAM.ro.mem, FAM.ro.al, FAM.reqs.map(q => [q.from, q.for])] : null;
+  st.fb = FAM.me && FAM.mine.length ? FAM.mine : null; });
+
+/* ---------- starting, inviting, asking, roles ---------- */
+function famStart() { if (FAM.me || !MP.room) return; const me = mpMyPeer(); if (!me) return;
+  FAM.ro = { id: famNewId(), name: famClanName(mpClean(MP.name, 16) || "Wild"), flag: [Math.floor(Math.random() * 16), Math.floor(Math.random() * 16), Math.floor(Math.random() * 16), 1 + Math.floor(Math.random() * 31), 0], mem: [[me, "Parent", Date.now(), ""]], al: [] };
+  if (FAM.ro.flag[2] === FAM.ro.flag[1]) FAM.ro.flag[2] = (FAM.ro.flag[1] + 6) % 16;
+  famSync(); toast("You started the " + famClanTitle(FAM.ro.name), "Rename it, make a flag and invite players in the Play together panel (P).", 5); mpRender(); }
+function famInvite(peer) { if (!FAM.ro || !famHere(peer) || FAM.ro.mem.some(m => m[0] === peer)) return; if (FAM.ro.mem.length >= FAM_MAX) { toast("Your family is full", FAM_MAX + " members at most.", 3); return; }
+  for (const [rid, o] of FAM.out) if (o.peer === peer) return; const rid = famNewId(); FAM.out.set(rid, { peer, t: famNow() }); mpMsg(peer, "fi", [rid, FAM.ro.id, FAM.ro.name, FAM.ro.flag]);
+  FAM.reqs = FAM.reqs.filter(q => q.for !== peer); toast("Invited " + famPeerName(peer), "They have to say yes.", 3); mpRender(); }
+/* a Second-in-command or Elder answers for the founder: the founder's game sends the invite */
+function famVouch(peer, yes) { if (FAM.ro) { if (yes) famInvite(peer); else { FAM.reqs = FAM.reqs.filter(q => q.for !== peer); mpRender(); } return; } if (!FAM.me || !famCanApprove()) return; mpMsg(FAM.me.fp, yes ? "fv" : "fx", [peer]); toast(yes ? "Invited " + famPeerName(peer) : "Said no", yes ? "They have to say yes." : "", 2.5); }
+function famKick(peer) { if (FAM.ro) return famRemove(peer); if (FAM.me && FAM.me.job === "Second-in-command" && peer !== FAM.me.fp) mpMsg(FAM.me.fp, "fk", [peer]); }
+MP_HANDLERS.fv = (peer, d) => { if (!FAM.ro || !Array.isArray(d) || typeof d[0] !== "string") return; const m = FAM.ro.mem.find(q => q[0] === peer); if (!m || !(m[3] === "Second-in-command" || (m[3] === "Elder" && FAM.reqs.some(q => q.for === d[0])))) return; famInvite(d[0]); };
+MP_HANDLERS.fx = (peer, d) => { if (!FAM.ro || !Array.isArray(d)) return; const m = FAM.ro.mem.find(q => q[0] === peer); if (!m || !(m[3] === "Second-in-command" || m[3] === "Elder")) return; FAM.reqs = FAM.reqs.filter(q => q.for !== d[0]); famSync(); mpRender(); };
+MP_HANDLERS.fk = (peer, d) => { if (!FAM.ro || !Array.isArray(d)) return; const m = FAM.ro.mem.find(q => q[0] === peer); if (!m || m[3] !== "Second-in-command" || d[0] === mpMyPeer()) return; famRemove(d[0]); };
+function famAskFounder(peer) { if (!FAM.me || FAM.ro) return; mpMsg(FAM.me.fp, "fq", [peer]); FAM.asked = FAM.asked || new Map(); FAM.asked.set(peer, famNow()); toast("Asked " + famPeerName(FAM.me.fp), "The founder decides who joins.", 3); mpRender(); }
+function famSetRole(peer, role) { role = famRole(role); const me = mpMyPeer();
+  if (FAM.ro) { const m = FAM.ro.mem.find(q => q[0] === peer); if (m) m[1] = role; famSync(); mpRender(); return; }
+  if (FAM.me && peer === me) { mpMsg(FAM.me.fp, "fo", [role]); FAM.me.role = role; famAfterSync(); } }
+function famSetJob(peer, job) { job = famJob(job); const me = mpMyPeer();
+  if (job === "Spellcaster" && peer === me && !famHasMagic()) { toast("Spellcasters need magic", "This creature doesn't have any magic.", 3); return; }
+  const ro = FAM.ro || famMyRoster(); if (ro && famJobFull(ro, job, peer)) { toast("Your clan has " + FAM_JOB_MAX[job] + " " + job + "s already", "Only " + FAM_JOB_MAX[job] + " per clan.", 3); return; }
+  if (FAM.ro) { const m = FAM.ro.mem.find(q => q[0] === peer); if (m) m[3] = job; famSync(); mpRender(); if (peer === me && job) toast("You're a " + job, FAM_JOB_TXT[job] || "", 4); return; }
+  if (FAM.me && peer === me) { mpMsg(FAM.me.fp, "fj", [job]); FAM.me.job = job; famAfterSync(); if (job) toast("You're a " + job, FAM_JOB_TXT[job] || "", 4); } }
+function famRemove(peer) { if (!FAM.ro || peer === mpMyPeer()) return; FAM.ro.mem = FAM.ro.mem.filter(m => m[0] !== peer); toast(famPeerName(peer) + " is out of the family", "", 3); famSync(); mpRender(); }
+function famHandTo(peer, stay) { if (!FAM.ro) return; const me = mpMyPeer(), ro = FAM.ro, mem = stay ? ro.mem : ro.mem.filter(m => m[0] !== me);
+  mpMsg(peer, "fh", [ro.id, ro.name, ro.flag, mem, ro.al]); FAM.ro = null; FAM.me.fp = peer; FAM.me.t = famNow(); FAM.me.last = { id: ro.id, name: ro.name, flag: ro.flag, mem, al: ro.al }; if (!stay) { FAM.leftId = ro.id; FAM.leftT = famNow(); } }
+function famLeave() { const f = FAM.me; if (!f) return; const me = mpMyPeer();
+  if (FAM.ro) { const others = FAM.ro.mem.filter(m => m[0] !== me).sort((a, b) => a[2] - b[2]); if (others.length) famHandTo(others[0][0], false); FAM.ro = null; }
+  else mpMsg(f.fp, "fl", []);
+  FAM.leftId = f.id; FAM.leftT = famNow(); famDrop("left"); }
+function famAllow(peer, on) { if (!FAM.ro) return; FAM.ro.al = FAM.ro.al.filter(p => p !== peer); if (on) FAM.ro.al.push(peer); famSync(); mpRender(); }
+function famRename(name) { if (!FAM.ro) return; FAM.ro.name = famClanName(name); famSync(); mpRender(); }
+function famSetFlag(f) { if (!FAM.ro) return; FAM.ro.flag = flagClean(f); famSync(); mpRender(); }
+/* messages */
+MP_HANDLERS.fi = (peer, d, st) => { if (!Array.isArray(d) || typeof d[0] !== "string" || typeof d[1] !== "string") return;
+  if (FAM.me && !(FAM.ro && FAM.ro.mem.length <= 1)) { mpMsg(peer, "fd", [d[0], "infam"]); return; }
+  FAM.inv = FAM.inv.filter(q => q.peer !== peer); FAM.inv.push({ peer, rid: d[0].slice(0, 12), id: d[1].slice(0, 12), name: famClanName(d[2]), flag: flagClean(d[3]), from: famStName(st), t: famNow() }); famInvRender(true); };
+MP_HANDLERS.fa = (peer, d) => { const o = Array.isArray(d) && FAM.out.get(d[0]); if (!FAM.ro || !o || o.peer !== peer) return; FAM.out.delete(d[0]);
+  if (FAM.ro.mem.length >= FAM_MAX) { mpMsg(peer, "fz", ["full"]); return; } if (!FAM.ro.mem.some(m => m[0] === peer)) FAM.ro.mem.push([peer, famRole(d[1]), Date.now(), ""]);
+  toast(famPeerName(peer) + " joined the " + famClanTitle(FAM.ro.name) + "!", "", 4); famSync(); mpRender(); };
+MP_HANDLERS.fd = (peer, d) => { if (!Array.isArray(d) || !FAM.out.has(d[0])) return; FAM.out.delete(d[0]); toast(famPeerName(peer) + (d[1] === "infam" ? " is already in a family" : " said no"), "", 3); mpRender(); };
+MP_HANDLERS.fz = () => { toast("That family is full", "", 3); FAM.joinT = 0; };
+MP_HANDLERS.fq = (peer, d) => { if (!FAM.ro || !Array.isArray(d) || typeof d[0] !== "string" || !FAM.ro.mem.some(m => m[0] === peer)) return; const who = d[0];
+  if (!famHere(who) || FAM.ro.mem.some(m => m[0] === who) || FAM.reqs.some(q => q.for === who)) return; FAM.reqs.push({ from: peer, for: who, t: famNow() });
+  toast(famPeerName(peer) + " asks to let " + famPeerName(who) + " in", "Open Play together (P) to invite them or say no.", 5); mpRender(); };
+MP_HANDLERS.fo = (peer, d) => { if (!FAM.ro || !Array.isArray(d)) return; const m = FAM.ro.mem.find(q => q[0] === peer); if (m) { m[1] = famRole(d[0]); famSync(); mpRender(); } };
+MP_HANDLERS.fj = (peer, d, st) => { if (!FAM.ro || !Array.isArray(d)) return; const m = FAM.ro.mem.find(q => q[0] === peer); if (!m) return; const j = famJob(d[0]);
+  if (j === "Spellcaster" && !(Array.isArray(st.mg) && st.mg.length)) return; if (famJobFull(FAM.ro, j, peer)) return; m[3] = j; famSync(); mpRender(); };
+MP_HANDLERS.fl = peer => { if (!FAM.ro) return; FAM.ro.mem = FAM.ro.mem.filter(m => m[0] !== peer); famSync(); mpRender(); };
+MP_HANDLERS.fh = (peer, d) => { const me = mpMyPeer(); if (!FAM.me || FAM.me.fp !== peer || !Array.isArray(d)) return; const fr = famFrOf({ fr: d }); if (!fr || !fr.mem.some(m => m[0] === me) || fr.id !== FAM.me.id) return;
+  FAM.ro = fr; toast("You're the founder now", famPeerName(peer) + " gave you the " + famClanTitle(fr.name) + ".", 5); famSync(); mpRender(); };
+MP_HANDLERS.fn = (peer, d) => { if (!FAM.ro || !Array.isArray(d) || typeof d[0] !== "string" || !FAM.ro.mem.some(m => m[0] === peer)) return; famAddBaby(d[0]); };
+function famAddBaby(peer) { if (!FAM.ro || FAM.ro.mem.some(m => m[0] === peer) || FAM.ro.mem.length >= FAM_MAX) return; FAM.ro.mem.push([peer, "Child", Date.now(), ""]); famSync(); }
+/* answering an invite */
+function famInvAnswer(yes) { const q = FAM.inv.shift(); if (!q) return; famInvRender(true); if (!famHere(q.peer)) { toast("They left the room", "", 2); return; }
+  if (!yes) { mpMsg(q.peer, "fd", [q.rid]); return; }
+  if (FAM.me && !(FAM.ro && FAM.ro.mem.length <= 1)) { mpMsg(q.peer, "fd", [q.rid, "infam"]); return; }
+  if (FAM.ro) { FAM.ro = null; FAM.me = null; }   /* a family of just me: give it up to join theirs */
+  const sel = $("famInvRole"); mpMsg(q.peer, "fa", [q.rid, famRole(sel && sel.value)]); FAM.joinT = famNow(); FAM.leftId = ""; }
+function famInvRender(force) { const el = $("famInv"); if (!el) return; const now = famNow(); FAM.inv = FAM.inv.filter(q => now - q.t < FAM_INV_S * 1000 && famHere(q.peer));
+  const q = FAM.inv[0]; if (!q) { el.hidden = true; el.dataset.k = ""; return; } if (!force && el.dataset.k === q.rid && !el.hidden) return; el.dataset.k = q.rid; el.hidden = false;
+  $("famInvTxt").textContent = q.from + " invites you to join the " + famClanTitle(q.name) + "."; flagDraw($("famInvFlag").getContext("2d"), 0, 0, 90, 60, q.flag); }
+
+/* ---------- other players' nests in my world ---------- */
 function famNestOpen() { const b = player.baby; return !!(started && !player.dead && b && b.nest && !b.shareOff); }
-/* my nest goes into my room presence: [x, z, floor y or null, species] */
-/* persona creatures and starters (Petra 2026-11-30: a starter comes only from the first pick or a trade) never hatch from a nest */
 const famNoNest = k => isPersonaKind(k) || !!(CREATURES[k] && CREATURES[k].starter);
 MP.stateHooks.push(st => { if (famNestOpen() && !famNoNest(KIND)) { const b = player.baby; st.ns = [mpR(b.x), mpR(b.z), b.fy == null ? null : mpR(b.fy), KIND]; } });
 function famNestOf(st) { const n = st && st.ns; if (!Array.isArray(n) || !CREATURES[n[3]] || famNoNest(n[3]) || !isFinite(+n[0]) || !isFinite(+n[1]) || Math.abs(n[0]) > 6000 || Math.abs(n[1]) > 6000) return null; return { x: +n[0], z: +n[1], fy: n[2] == null || !isFinite(+n[2]) ? null : +n[2], kind: n[3] }; }
-function famPeers() { return MP.room ? MP.room.peers().filter(p => !p.sameTab && !p.isMe) : []; }
-function famStName(st) { return mpPeerName(st); }
-
-/* ---------- other players' nests in my world ---------- */
 function famNestMesh(nest) { const k0 = KIND, p0 = PST; let g; try { KIND = nest.kind; PST = CREATURES[nest.kind].stages; g = makeNestMesh(nest.x, nest.z); } finally { KIND = k0; PST = p0; }
   g.position.set(nest.x, nest.fy != null ? nest.fy : H(nest.x, nest.z), nest.z); return g; }
 function famNestDrop(peer) { const n = FAM.nests.get(peer); if (!n) return; scene.remove(n.g); n.g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); if (n.tag) { scene.remove(n.tag); n.tag.material.map.dispose(); n.tag.material.dispose(); } FAM.nests.delete(peer); }
@@ -46723,41 +46945,40 @@ function famNestsTick() { const seen = new Set();
   if (started) famPeers().forEach(p => { const st = p.presence || {}, nest = famNestOf(st); if (!nest) return; seen.add(p.peer); const key = [nest.x, nest.z, nest.fy, nest.kind].join(",");
     let n = FAM.nests.get(p.peer); if (n && n.key !== key) { famNestDrop(p.peer); n = null; }
     if (!n) { n = { key, g: famNestMesh(nest), tag: null, name: "" }; FAM.nests.set(p.peer, n); }
-    const label = famStName(st) + "'s nest"; if (n.name !== label) { if (n.tag) { scene.remove(n.tag); n.tag.material.map.dispose(); } n.tag = mpTag(label, mpSameFam(st) ? (mpFamOf(st) || [])[1] : null, true, null); n.name = label; scene.add(n.tag); }
+    const label = famStName(st) + "'s nest"; if (n.name !== label) { if (n.tag) { scene.remove(n.tag); n.tag.material.map.dispose(); } const f = mpFamOf(st); n.tag = mpTag(label, mpSameFam(st) && f ? f[4] : null, true, null); n.name = label; scene.add(n.tag); }
     const y = n.g.position.y + n.g.scale.y * 1.6 + 0.6; n.tag.position.set(nest.x, y, nest.z); const d = camera.position.distanceTo(n.tag.position); n.tag.scale.set(d * 0.07, d * 0.035, 1); n.tag.visible = d < 120; });
   [...FAM.nests.keys()].forEach(k => { if (!seen.has(k)) famNestDrop(k); }); }
 
-/* ---------- asking (slots screen) ---------- */
+/* ---------- asking to hatch (slots screen) ---------- */
 function famEmptySlot() { for (let n = 0; n < NSLOT; n++) if (!readSlot(n)) return n; return -1; }
-function famAsk(peer) { const n = famEmptySlot(); if (n < 0) return; FAM.pending = { peer, rid: famNewId(), slot: n, t: performance.now(), msg: "" }; mpMsg(peer, "nq", [FAM.pending.rid]); famSlotsRender(true); }
+function famAsk(peer) { const n = famEmptySlot(); if (n < 0) return; FAM.pending = { peer, rid: famNewId(), slot: n, t: famNow(), msg: "" }; mpMsg(peer, "nq", [FAM.pending.rid]); famSlotsRender(true); }
 function famSlotsRender(force) { const sv = $("slotView"); if (!sv || sv.hidden) return; let box = $("famNests");
   if (!box) { box = document.createElement("div"); box.id = "famNests"; sv.insertBefore(box, $("slots")); }
   const list = MP.room ? famPeers().map(p => ({ peer: p.peer, st: p.presence || {}, nest: famNestOf(p.presence) })).filter(q => q.nest) : [];
-  const pd = FAM.pending, empty = famEmptySlot(); if (pd && performance.now() - pd.t > FAM_ASK_S * 1000) { FAM.pending = null; famSay("No answer. Maybe they're busy: try again later."); }
-  const sig = JSON.stringify([list.map(q => [q.peer, famStName(q.st), q.nest.kind, (mpFamOf(q.st) || [])[1]]), FAM.pending && FAM.pending.peer, empty, FAM.msg]); if (!force && sig === FAM.sig) return; FAM.sig = sig;
+  const pd = FAM.pending, empty = famEmptySlot(); if (pd && famNow() - pd.t > FAM_ASK_S * 1000) { FAM.pending = null; famSay("No answer. Maybe they're busy: try again later."); }
+  const sig = JSON.stringify([list.map(q => [q.peer, famStName(q.st), q.nest.kind, (mpFamOf(q.st) || [])[4]]), FAM.pending && FAM.pending.peer, empty, FAM.msg]); if (!force && sig === FAM.sig) return; FAM.sig = sig;
   box.hidden = !list.length && !FAM.msg; box.innerHTML = ""; if (box.hidden) return;
   const h = document.createElement("h3"); h.textContent = "Hatch in a friend's nest"; box.append(h);
-  const sub = document.createElement("div"); sub.className = "famSub"; sub.textContent = "Be born as their baby: you'll be their species, join their family, and get colours from your parents. They have to say yes."; box.append(sub);
-  list.forEach(q => { const row = document.createElement("div"); row.className = "famRow"; const fam = mpFamOf(q.st); const t = document.createElement("span"); t.textContent = famStName(q.st) + "'s nest  ·  baby " + CREATURES[q.nest.kind].name + (fam ? "  ·  " + fam[1] : ""); const b = document.createElement("button");
+  const sub = document.createElement("div"); sub.className = "famSub"; sub.textContent = "Be born as their baby: you'll be their species, join their family as a Child, and get colours from your parents. They have to say yes."; box.append(sub);
+  list.forEach(q => { const row = document.createElement("div"); row.className = "famRow"; const fam = mpFamOf(q.st); const t = document.createElement("span"); t.textContent = famStName(q.st) + "'s nest  ·  baby " + CREATURES[q.nest.kind].name + (fam ? "  ·  " + fam[4] : ""); const b = document.createElement("button");
     if (FAM.pending && FAM.pending.peer === q.peer) { b.textContent = "Asking... (cancel)"; b.onclick = () => { FAM.pending = null; famSlotsRender(true); }; }
     else { b.textContent = empty < 0 ? "Free a slot first" : "Ask to hatch here"; b.disabled = empty < 0 || !!FAM.pending; b.onclick = () => famAsk(q.peer); }
     row.append(t, b); box.append(row); });
   if (FAM.msg) { const m = document.createElement("div"); m.className = "famSub famMsg"; m.textContent = FAM.msg; box.append(m); } }
 function famSay(t) { FAM.msg = t; clearTimeout(famSay.t); famSay.t = setTimeout(() => { FAM.msg = ""; famSlotsRender(true); }, 8000); famSlotsRender(true); }
-/* the nest owner said no (or can't) */
 MP_HANDLERS.nn = (peer, d, st) => { const pd = FAM.pending; if (!pd || pd.peer !== peer || !Array.isArray(d) || d[0] !== pd.rid) return; FAM.pending = null;
   famSay(d[1] === "nonest" ? famStName(st) + " doesn't have a nest right now." : d[1] === "busy" ? famStName(st) + " can't answer right now." : famStName(st) + " said no this time."); };
-/* the nest owner said yes: hatch! */
 MP_HANDLERS.na = (peer, d, st) => { const pd = FAM.pending; if (!pd || pd.peer !== peer || !Array.isArray(d) || d[0] !== pd.rid || started) return; FAM.pending = null;
-  const kind = d[1], nest = famNestOf(st) || (Array.isArray(d[6]) ? famNestOf({ ns: [d[6][0], d[6][1], d[6][2], kind] }) : null); if (!CREATURES[kind] || famNoNest(kind) || !nest || typeof d[4] !== "string" || !d[4]) return famSay("Something went wrong. Try again.");
+  const kind = d[1], nest = famNestOf(st) || (Array.isArray(d[6]) ? famNestOf({ ns: [d[6][0], d[6][1], d[6][2], kind] }) : null); if (!CREATURES[kind] || famNoNest(kind) || !nest) return famSay("Something went wrong. Try again.");
   if (readSlot(pd.slot)) { pd.slot = famEmptySlot(); if (pd.slot < 0) return famSay("Free a slot first."); }
-  const fam = [mpClean(d[4], 12), mpFilter(mpClean(d[5], 32)) || "Family"], par = Array.isArray(d[2]) ? d[2].slice(0, 2) : [], baby = famRollBaby(kind, par);
+  const clan = famClanName(d[5]), par = Array.isArray(d[2]) ? d[2].slice(0, 2) : [], baby = famRollBaby(kind, par);
   const a = Math.random() * 6.283, r = 1.2 + Math.random(), x = nest.x + Math.cos(a) * r, z = nest.z + Math.sin(a) * r;
-  const slot = { kind, dead: false, x, z, y: nest.fy != null ? nest.fy : H(x, z), face: a + Math.PI, stage: 0, growth: 0, food: 80, water: 75, hp: 1, hpv: 2, bed: null, home: null, inside: null, tod, look: baby.look, sex: baby.sex, nestMat: 0, baby: null, babyHint: false, fam, born: [famStName(st), Date.now()] };
+  const slot = { kind, dead: false, x, z, y: nest.fy != null ? nest.fy : H(x, z), face: a + Math.PI, stage: 0, growth: 0, food: 80, water: 75, hp: 1, hpv: 2, bed: null, home: null, inside: null, tod, look: baby.look, sex: baby.sex, nestMat: 0, baby: null, babyHint: false, born: [famStName(st), Date.now()] };
   if (baby.magic && baby.magic.length) slot.magic = baby.magic;
   try { localStorage.removeItem(slotKey(pd.slot) + "-magic"); localStorage.removeItem(slotKey(pd.slot) + "-god"); localStorage.removeItem(slotKey(pd.slot) + "-unlit"); localStorage.setItem(slotKey(pd.slot), JSON.stringify(slot)); } catch (e) { return famSay("Couldn't save the new creature."); }
+  if (FAM.me && FAM.me.id !== d[4]) famLeave(); FAM.joinT = famNow(); FAM.leftId = "";
   useSlot(pd.slot, kind); player.hp = maxHp(); begin(false);
-  setTimeout(() => toast("You hatched in " + famStName(st) + "'s nest!", "You're a baby " + CREATURES[kind].name + " " + (baby.sex === "m" ? "boy" : "girl") + " in " + fam[1] + ". Stay close to your family: you heal faster near them." + (baby.magic && baby.magic.length ? " You were born with magic!" : ""), 7), 900); };
+  setTimeout(() => toast("You hatched in " + famStName(st) + "'s nest!", "You're a baby " + CREATURES[kind].name + " " + (baby.sex === "m" ? "boy" : "girl") + " and a Child in the " + famClanTitle(clan) + ". Stay close to your family: you heal faster near them." + (baby.magic && baby.magic.length ? " You were born with magic!" : ""), 7), 900); };
 /* the baby's sex, colours and magic. parents = [mother, father?] each {k, s, c, p, mg} */
 function famRollBaby(kind, parents) { const ok = q => q && typeof q === "object", P = parents.filter(ok), mom = P[0] || { c: 0, p: 0 }, dad = P[1] && P[1].k === kind ? P[1] : null;
   const pick = key => { const v = (dad && Math.random() < 0.5 ? dad : mom)[key] | 0; return v; };
@@ -46767,61 +46988,439 @@ function famRollBaby(kind, parents) { const ok = q => q && typeof q === "object"
   let magic = [];
   try { if (typeof self.WB_MAGIC_INHERIT === "function") magic = clean(self.WB_MAGIC_INHERIT(par)); else { const all = [...new Set(par.flatMap(q => q.magic))]; magic = all.filter(() => Math.random() < 0.35).slice(0, 2); } } catch (e) { console.warn("magic inherit", e); }
   return { sex: Math.random() < 0.5 ? "m" : "f", look, magic }; }
-
-/* ---------- the nest owner: someone asks ---------- */
+/* the nest owner: someone asks */
 MP_HANDLERS.nq = (peer, d, st) => { if (!Array.isArray(d) || typeof d[0] !== "string") return; const rid = d[0].slice(0, 12);
   if (!famNestOpen() || famNoNest(KIND)) { mpMsg(peer, "nn", [rid, "nonest"]); return; }
-  FAM.asks = FAM.asks.filter(q => q.peer !== peer); FAM.asks.push({ peer, rid, name: famStName(st), t: performance.now() }); famAskRender(); };
+  FAM.asks = FAM.asks.filter(q => q.peer !== peer); FAM.asks.push({ peer, rid, name: famStName(st), t: famNow() }); famAskRender(); };
 function famAnswer(yes) { const q = FAM.asks.shift(); if (!q) return; const p = famPeers().find(x => x.peer === q.peer);
   if (!p) { toast("They left the room", "", 2); famAskRender(); return; }
   if (!yes) { mpMsg(q.peer, "nn", [q.rid, "no"]); famAskRender(); return; }
   if (!famNestOpen()) { mpMsg(q.peer, "nn", [q.rid, "nonest"]); famAskRender(); return; }
-  if (!player.fam) { player.fam = [famNewId(), ((mpFilter(mpClean(MP.name, 16)) || CR().name) + "'s family").slice(0, 32)]; save(); }
+  if (!FAM.me) famStart();
   const ml = window.__MG && window.__MG.MG && Array.isArray(window.__MG.MG.list) ? window.__MG.MG.list.slice(0, 4) : [];
   const mom = { k: KIND, s: player.sex || "f", c: (player.look && player.look.c) | 0, p: (player.look && player.look.p) | 0, mg: ml };
-  /* the father: the closest grown male of my species in my family, if one is in the room near me */
   let dad = null, dd = 80; MP.others.forEach((o, peer) => { const E = o.st && o.st.E; if (!o.st || !o.st.pl || !mpSameFam(o.st) || !mpValidE(E) || E[0] !== KIND || E[2] !== "m" || E[1] < 2) return; const dist = Math.hypot(o.gx - player.x, o.gz - player.z); if (dist < dd) { dd = dist; dad = { k: E[0], s: "m", c: E[3] | 0, p: E[4] | 0, mg: Array.isArray(o.st.mg) ? o.st.mg.slice(0, 4) : [] }; } });
-  const b = player.baby; mpMsg(q.peer, "na", [q.rid, KIND, dad ? [mom, dad] : [mom], 0, player.fam[0], player.fam[1], [mpR(b.x), mpR(b.z), b.fy == null ? null : mpR(b.fy)]]);
-  toast(q.name + " is hatching in your nest!", "Your new baby joins " + player.fam[1] + ".", 5); famAskRender(); }
-function famAskRender() { const el = $("famAsk"); const now = performance.now(); FAM.asks = FAM.asks.filter(q => now - q.t < FAM_ASK_S * 1000 && famPeers().some(p => p.peer === q.peer));
+  const b = player.baby; mpMsg(q.peer, "na", [q.rid, KIND, dad ? [mom, dad] : [mom], 0, FAM.me ? FAM.me.id : "", FAM.me ? FAM.me.name : "", [mpR(b.x), mpR(b.z), b.fy == null ? null : mpR(b.fy)]]);
+  if (FAM.ro) famAddBaby(q.peer); else if (FAM.me) mpMsg(FAM.me.fp, "fn", [q.peer]);
+  toast(q.name + " is hatching in your nest!", "Your new baby joins " + (FAM.me ? "the " + famClanTitle(FAM.me.name) : "your family") + " as a Child.", 5); famAskRender(); }
+function famAskRender() { const el = $("famAsk"); const now = famNow(); FAM.asks = FAM.asks.filter(q => now - q.t < FAM_ASK_S * 1000 && famPeers().some(p => p.peer === q.peer));
   if (!started) { if (FAM.asks.length) FAM.asks.forEach(q => mpMsg(q.peer, "nn", [q.rid, "busy"])); FAM.asks = []; }
-  const q = FAM.asks[0]; el.hidden = !q; if (!q) return; const nm = $("famAskTxt"); const t = q.name + " wants to hatch in your nest as your baby " + CR().name + ". They'll join your family.";
+  const q = FAM.asks[0]; el.hidden = !q; if (!q) return; const nm = $("famAskTxt"); const t = q.name + " wants to hatch in your nest as your baby " + CR().name + ". They'll join your family as a Child.";
   if (nm.textContent !== t) nm.textContent = t; }
-addEventListener("keydown", e => { if (!FAM.asks.length || !started || e.repeat) return; if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return; const k = e.key.toLowerCase(); if (k === "y") famAnswer(true); else if (k === "backspace") { e.preventDefault(); famAnswer(false); }   /* letters are all taken (N mutes sound, I O K L , . cast magic) */ });
+addEventListener("keydown", e => { if (!started || e.repeat) return; if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return; const k = e.key.toLowerCase();
+  if (FAM.asks.length) { if (k === "y") famAnswer(true); else if (k === "backspace") { e.preventDefault(); famAnswer(false); } return; }   /* letters are all taken (N mutes sound, I O K L , . cast magic) */
+  if (FAM.inv.length && !FAM.build) { if (k === "y") famInvAnswer(true); else if (k === "backspace") { e.preventDefault(); famInvAnswer(false); } } });
+/* ---------- family pieces: walls, doors, banners and beds (Petra 2026-12-01) ----------
+   Every piece is sized to the creature that builds it (Petra: a small creature builds small walls, a huge one huge walls).
+   A piece is [kind, x, y, z, angle, size]: kind 0 wall, 1 door, 2 banner, 3 bed, 4 home banner; angle = direction the wall runs; size = the builder's height.
+   TERRITORY (Petra 2026-12-01): the founder's first banner is the HOME banner and gives the clan its starting land (60 m around it). Every other banner
+   claims 30 m more; it has to touch the clan's land and can't overlap another clan's. At most 8 extra banners per clan. */
+const FAMB = { L: 1.6, H: 1.0, T: 0.22, mats: null };
+function famMyH() { const k = KIND + ":" + player.stage; if (FAM.hCache[k]) return FAM.hCache[k];
+  let h = 0; try { const b = new THREE.Box3().setFromObject(fox.root); h = b.max.y - b.min.y; } catch (e) {}
+  if (!(h > 0.05 && h < 200)) h = 1.4 * (PST[player.stage].scale || 1); h = Math.max(0.2, Math.min(60, h)); FAM.hCache[k] = h; return h; }
+function famTex(draw, w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h; draw(c.getContext("2d"), w, h); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; }
+function famMats() { if (FAMB.mats) return FAMB.mats; const R = (a, b) => a + Math.random() * (b - a);
+  const stone = famTex((g, w, h) => { g.fillStyle = "#5d5a55"; g.fillRect(0, 0, w, h); for (let row = 0; row < 6; row++) { let x = row % 2 ? -20 : 0; while (x < w) { const sw = R(30, 52), y = row * h / 6; g.fillStyle = `hsl(${R(25, 45)},${R(6, 14)}%,${R(48, 66)}%)`; g.beginPath(); g.roundRect ? g.roundRect(x + 2, y + 2, sw - 4, h / 6 - 4, 6) : g.rect(x + 2, y + 2, sw - 4, h / 6 - 4); g.fill(); x += sw; } } }, 128, 128);
+  const wood = famTex((g, w, h) => { for (let i = 0; i < 4; i++) { g.fillStyle = `hsl(${R(22, 30)},${R(35, 48)}%,${R(28, 38)}%)`; g.fillRect(i * w / 4, 0, w / 4, h); g.fillStyle = "rgba(0,0,0,.25)"; g.fillRect(i * w / 4, 0, 2, h); for (let k = 0; k < 6; k++) { g.fillStyle = "rgba(0,0,0,.12)"; g.fillRect(i * w / 4 + R(4, 28), R(0, h), 1, R(10, 40)); } } g.fillStyle = "#2b1c10"; g.fillRect(0, h * .2, w, 5); g.fillRect(0, h * .75, w, 5); }, 128, 128);
+  const moss = famTex((g, w, h) => { g.fillStyle = "#6d7f3c"; g.fillRect(0, 0, w, h); for (let i = 0; i < 500; i++) { g.fillStyle = `hsl(${R(60, 100)},${R(30, 50)}%,${R(28, 50)}%)`; g.fillRect(R(0, w), R(0, h), R(1, 4), R(1, 4)); } }, 128, 128);
+  FAMB.mats = { stone: new THREE.MeshLambertMaterial({ map: stone }), wood: new THREE.MeshLambertMaterial({ map: wood }), moss: new THREE.MeshLambertMaterial({ map: moss }), pole: new THREE.MeshLambertMaterial({ color: 0x6b4a2c }), gold: new THREE.MeshLambertMaterial({ color: 0xf2c23a }) };
+  return FAMB.mats; }
+function famFlagTex(flag) { const t = famTex((g, w, h) => flagDraw(g, 0, 0, w, h, flag), 192, 128); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; }
+/* one piece, 1 unit = the builder's height */
+function famPieceMesh(kind, flag, ghost) { const M = famMats(), g = new THREE.Group(), col = new THREE.Color(FLAG_COLS[flagClean(flag)[1]][1]), col2 = new THREE.Color(FLAG_COLS[flagClean(flag)[2]][1]);
+  const own = []; const mat = m => { if (!ghost) return m; const c = m.clone(); c.transparent = true; c.opacity = 0.45; c.depthWrite = false; own.push(c); return c; };
+  const box = (w, h, d, m, x, y, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); b.position.set(x, y, z); b.castShadow = !ghost; b.receiveShadow = !ghost; g.add(b); return b; };
+  if (kind === 0) { const b = box(FAMB.L, FAMB.H, FAMB.T, mat(M.stone), 0, FAMB.H / 2, 0); b.geometry.attributes.uv.array.forEach((v, i, a) => { a[i] = v * (i % 2 ? 1.2 : 2.4); }); box(FAMB.L + .04, .07, FAMB.T + .05, mat(new THREE.MeshLambertMaterial({ color: col })), 0, FAMB.H + .03, 0); }
+  else if (kind === 1) { const pm = mat(M.stone), side = (FAMB.L - 1.0) / 2; box(side, FAMB.H, FAMB.T, pm, -FAMB.L / 2 + side / 2, FAMB.H / 2, 0); box(side, FAMB.H, FAMB.T, pm, FAMB.L / 2 - side / 2, FAMB.H / 2, 0); box(1.0, .12, FAMB.T, pm, 0, FAMB.H - .06, 0);
+    const hinge = new THREE.Group(); hinge.position.set(-.5, 0, 0); g.add(hinge); const door = new THREE.Mesh(new THREE.BoxGeometry(1.0, FAMB.H - .12, FAMB.T * .45), mat(M.wood)); door.position.set(.5, (FAMB.H - .12) / 2, 0); door.castShadow = !ghost; hinge.add(door);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(.035, 8, 6), mat(new THREE.MeshLambertMaterial({ color: col }))); knob.position.set(.88, .45, FAMB.T * .3); hinge.add(knob); g.userData.hinge = hinge;
+    box(FAMB.L + .04, .07, FAMB.T + .05, mat(new THREE.MeshLambertMaterial({ color: col })), 0, FAMB.H + .03, 0); }
+  else if (kind === 2 || kind >= 4) { const p = new THREE.Mesh(new THREE.CylinderGeometry(.035, .045, 2.1, 8), mat(M.pole)); p.position.y = 1.05; p.castShadow = !ghost; g.add(p); const top = new THREE.Mesh(kind === 4 || kind === 6 ? new THREE.OctahedronGeometry(.13) : new THREE.SphereGeometry(.07, 10, 8), mat(M.gold)); top.position.y = kind === 4 || kind === 6 ? 2.2 : 2.14; g.add(top); if (kind === 4 || kind === 6) { p.scale.set(1.5, 1.25, 1.5); p.position.y = 1.3; }
+    const geo = new THREE.PlaneGeometry(.9, .6, 10, 1); geo.translate(.45, 0, 0); const cl = new THREE.Mesh(geo, mat(new THREE.MeshLambertMaterial({ map: famFlagTex(flag), side: THREE.DoubleSide }))); cl.position.set(.04, 1.7, 0); cl.castShadow = !ghost; g.add(cl); g.userData.cloth = cl; g.userData.base = Float32Array.from(geo.attributes.position.array); }
+  else if (kind === 3) { const d = new THREE.Mesh(new THREE.CylinderGeometry(.7, .75, .08, 24), mat(M.moss)); d.position.y = .04; d.receiveShadow = !ghost; g.add(d);
+    const t = new THREE.Mesh(new THREE.TorusGeometry(.68, .1, 8, 24), mat(new THREE.MeshLambertMaterial({ color: col2.clone().lerp(new THREE.Color(0xf4ead2), .35) }))); t.rotation.x = Math.PI / 2; t.position.y = .1; g.add(t);
+    const pil = new THREE.Mesh(new THREE.SphereGeometry(.25, 12, 8), mat(new THREE.MeshLambertMaterial({ color: col.clone().lerp(new THREE.Color(0xffffff), .3) }))); pil.scale.set(1.3, .45, .8); pil.position.set(-.38, .14, 0); g.add(pil); }
+  g.userData.own = own; return g; }
+function famDisposeMesh(g) { scene.remove(g); g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && o.material.map && o.material.map !== (FAMB.mats || {}).stone && o.material.map !== (FAMB.mats || {}).wood && o.material.map !== (FAMB.mats || {}).moss && o.material.map && !Object.values(FAMB.mats || {}).some(m => m.map === o.material.map)) o.material.map.dispose(); }); (g.userData.own || []).forEach(m => m.dispose()); }
+const famPieceOk = p => Array.isArray(p) && p.length >= 6 && [0, 1, 2, 3, 4, 5, 6].includes(p[0]) && p.slice(1, 6).every(v => typeof v === "number" && isFinite(v)) && Math.abs(p[1]) < 6000 && Math.abs(p[3]) < 6000 && p[5] >= 0.15 && p[5] <= 60;
+/* everybody's pieces, as meshes in my world, plus the lists the walls, territory and beds use */
+function famPiecesTick(dt) { const me = mpMyPeer(), all = [], myF = FAM.me ? FAM.me.id : null;
+  if (FAM.me && me) FAM.mine.forEach(p => all.push({ peer: me, p, fid: FAM.me.id, name: FAM.me.name, flag: FAM.me.flag }));
+  famPeers().forEach(q => { const st = q.presence || {}, f = mpFamOf(st); if (!f || !Array.isArray(st.fb)) return; const r = FAM.rosters.get(f[0]); st.fb.slice(0, FAM_PIECES).forEach(p => { if (famPieceOk(p)) all.push({ peer: q.peer, p, fid: f[0], name: r ? r.fr.name : "", flag: f[3] }); }); });
+  const seen = new Set(); FAM.walls = []; FAM.banners = []; FAM.beds = [];
+  all.forEach(it => { const p = it.p, key = it.peer + "|" + p.join(",") + "|" + it.flag.join(","); seen.add(key); let m = FAM.meshes.get(key);
+    if (!m) { const g = famPieceMesh(p[0], it.flag, false); g.position.set(p[1], p[2], p[3]); g.rotation.y = -p[4]; g.scale.setScalar(p[5]); scene.add(g); m = { g, open: 0 }; FAM.meshes.set(key, m); }
+    const ro = FAM.rosters.get(it.fid), pass = it.fid === myF || !!(ro && me && ro.fr.al.includes(me));
+    if (p[0] <= 1) FAM.walls.push({ x: p[1], y: p[2], z: p[3], a: p[4], s: p[5], pass, door: p[0] === 1, m, fid: it.fid });
+    else if (p[0] === 2 || p[0] >= 4) FAM.banners.push({ x: p[1], y: p[2], z: p[3], s: p[5], fid: it.fid, name: it.name, m, home: p[0] === 4, conq: p[0] >= 5, big: p[0] === 4 || p[0] === 6, peer: it.peer });
+    else FAM.beds.push({ x: p[1], y: p[2], z: p[3], s: p[5], fid: it.fid }); });
+  /* remember each clan's banners for a while, so a duel winner can still take them after the loser's presence drops them */
+  FAM.banSeen = FAM.banSeen || new Map(); const byF = new Map(); FAM.banners.forEach(b => { if (!byF.has(b.fid)) byF.set(b.fid, []); byF.get(b.fid).push({ x: b.x, y: b.y, z: b.z, s: b.s, home: b.home }); }); byF.forEach((l, fid) => FAM.banSeen.set(fid, { l, t: performance.now() }));
+  [...FAM.meshes.keys()].forEach(k => { if (!seen.has(k)) { famDisposeMesh(FAM.meshes.get(k).g); FAM.meshes.delete(k); } });
+  /* banners wave, doors swing open for whoever may pass */
+  const t = performance.now() / 1000; FAM.banners.forEach(b => { const cl = b.m.g.userData.cloth; if (!cl || camera.position.distanceTo(b.m.g.position) > 160) return; const pa = cl.geometry.attributes.position, base = b.m.g.userData.base;
+    for (let i = 0; i < pa.count; i++) { const x = base[i * 3]; pa.array[i * 3 + 2] = Math.sin(t * 3 + x * 7) * 0.06 * x; } pa.needsUpdate = true; });
+  FAM.walls.forEach(w => { if (!w.door) return; const near = q => Math.hypot(q.x - w.x, q.z - w.z) < 1.4 * w.s + 0.6; let open = w.pass && started && near(player);
+    if (!open) MP.others.forEach(o => { if (!open && o.st && o.st.pl && o.gx != null && (mpFamOf(o.st) || [])[0] === w.fid && near({ x: o.gx, z: o.gz })) open = true; });
+    w.m.open += ((open ? 1 : 0) - w.m.open) * Math.min(1, dt * 6); const h = w.m.g.userData.hinge; if (h) h.rotation.y = -w.m.open * 1.45; }); }
+function famPiecesClear() { FAM.meshes.forEach(m => famDisposeMesh(m.g)); FAM.meshes.clear(); FAM.walls = []; FAM.banners = []; FAM.beds = []; famGhostDrop(); }
+/* walls stop me unless they're my family's (or the founder let me through); flying over the top is fine */
+function famPush(x, z, y, r, ox, oz, w) { const L = FAMB.L / 2 * w.s, T = FAMB.T / 2 * w.s, top = w.y + FAMB.H * w.s; if (y > top - 0.05 || y < w.y - FAMB.H * w.s) return null;
+  const c = Math.cos(w.a), s = Math.sin(w.a), dx = x - w.x, dz = z - w.z, u = dx * c + dz * s, v = -dx * s + dz * c;
+  if (Math.abs(u) >= L + r || Math.abs(v) >= T + r) return null;
+  const ov = -(ox - w.x) * s + (oz - w.z) * c, pu = L + r - Math.abs(u), pv = T + r - Math.abs(v);
+  let nu = u, nv = v; if (pv <= pu || Math.abs(ov) >= T + r) nv = (Math.abs(ov) >= T + r ? Math.sign(ov) : Math.sign(v) || 1) * (T + r + 0.01); else nu = Math.sign(u) * (L + r + 0.01);
+  return [w.x + nu * c - nv * s, w.z + nu * s + nv * c]; }
+function famBlockPlayer(ox, oz) { const r = 0.45 * (PST[player.stage].scale || 1);
+  for (const w of FAM.walls) { if (w.pass) continue; const q = famPush(player.x, player.z, player.y, r, ox, oz, w); if (q) { player.x = q[0]; player.z = q[1]; if (!FAM.wallT || FAM.wallT < T - 5) { FAM.wallT = T; toast("A clan wall", "Only its family (and players they let through) can pass.", 2.2); } } } }
+{ const _up = updatePlayer; updatePlayer = function (dt) { const ox = player.x, oz = player.z; const job = FAM.me && FAM.me.job, st = PST[player.stage], w0 = st.walk, r0 = st.run, s0 = player.stam;
+    if (job === "Scout") { st.walk = w0 * 1.15; st.run = r0 * 1.15; }
+    try { _up(dt); } finally { st.walk = w0; st.run = r0; }
+    if (job === "Scout" && player.stam < s0) player.stam = Math.min(100, player.stam + (s0 - player.stam) * 0.35);   /* scouts tire about a third slower */
+    try { if (MP.room && FAM.walls.length) famBlockPlayer(ox, oz); } catch (e) { console.warn("family walls", e); } }; }
+/* animals never pass a wall */
+{ const _uc = updateCritters; updateCritters = function (dt) { _uc(dt); if (!MP.room || !FAM.walls.length) return; try { critters.forEach(c => { if (!c.alive || !c.g || c.x == null) return; const r = 0.4 + 0.3 * (c.g.scale ? c.g.scale.x : 1);
+    for (const w of FAM.walls) { if (Math.abs(c.x - w.x) > FAMB.L * w.s + 4 || Math.abs(c.z - w.z) > FAMB.L * w.s + 4) continue; const q = famPush(c.x, c.z, c.y != null ? c.y : w.y, r, c.px != null ? c.px : c.x, c.pz != null ? c.pz : c.z, w); if (q) { c.x = q[0]; c.z = q[1]; c.g.position.x = c.x; c.g.position.z = c.z; } }
+    c.px = c.x; c.pz = c.z; }); } catch (e) { console.warn("family walls (animals)", e); } }; }
+/* Guards bite 10% harder (Petra 2026-12-01) */
+const famGuardK = () => FAM.me && FAM.me.job === "Guard" ? 1.1 : 1;
+{ const _b = bite; bite = function (c) { const k = famGuardK(); if (k === 1) return _b(c); const b = CR().bite, v = b[player.stage]; b[player.stage] = v * k; try { return _b(c); } finally { b[player.stage] = v; } }; }
+{ const _h = mpTryHit; mpTryHit = function (m, reach, s) { const k = famGuardK(); if (k === 1) return _h(m, reach, s); const b = CR().bite, v = b[player.stage]; b[player.stage] = v * k; try { return _h(m, reach, s); } finally { b[player.stage] = v; } }; }
 
-/* ---------- family in the world: heal near family, map, panel ---------- */
+/* ---------- build mode (` or the Build button): 1-4 pick a piece, the mouse wheel turns it, click places, Backspace takes back, Esc stops ---------- */
+function famBuildSpot() { const h = famMyH(), k = FAM.build.k, d = (k === 3 ? 1.0 : 1.3) * h + 0.45 * (PST[player.stage].scale || 1), fx = Math.cos(player.face), fz = Math.sin(player.face);
+  const x = player.x + fx * d, z = player.z + fz * d, y = player.fly || player.ground === false ? H(x, z) : player.y; return { x, y, z, a: player.face + Math.PI / 2 + FAM.build.rot, s: h }; }
+function famBuildWhyNot(sp) { if (!FAM.me) return "Join or start a family to build."; if (player.dead) return "You can't build right now.";
+  if (player.inside != null || player.denAt) return "You can't build inside a burrow or den."; if (player.under) return "Come up out of the ground first.";
+  if (typeof MK_HALL !== "undefined" && Math.hypot(sp.x - MK_HALL.x, sp.z - MK_HALL.z) < MK_HALL.r + 12) return "No building in the Market hall.";
+  if (FAM.build.k === 2) { const fid = FAM.me.id, home = famClanHome(fid), me = { x: sp.x, z: sp.z, s: sp.s, home: !home };
+    if (!home && !FAM.ro) return "The founder places the home banner first.";
+    if (famAllLand().some(b => b.fid !== fid && Math.hypot(b.x - sp.x, b.z - sp.z) < famTerrR(b) + famTerrR(me))) return "Too close to another clan's land. Banners can't overlap it.";
+    if (typeof MK_HALL !== "undefined" && Math.hypot(sp.x - MK_HALL.x, sp.z - MK_HALL.z) < MK_HALL.r + 80 + famTerrR(me) * 0) return "No clan land within 80 m of the Market hall.";
+    if (home) { const land = famLand(fid); if (!land.some(l => Math.hypot(l.x - sp.x, l.z - sp.z) <= famTerrR(l) + famTerrR(me) * 0.2)) return "A new banner has to touch your clan's land."; if (FAM.banners.filter(b => b.fid === fid && !b.home && !b.conq).length >= 8) return "Your clan has 8 banners already."; } }
+  if (FAM.mine.length >= FAM_PIECES) return "You've placed all " + FAM_PIECES + " pieces. Take one back first (Backspace)."; return ""; }
+function famGhostDrop() { if (FAM.ghost) { famDisposeMesh(FAM.ghost); FAM.ghost = null; FAM.ghostKey = ""; } }
+function famBuildTick() { if (!FAM.build || !started || !FAM.me) { famGhostDrop(); return; } const sp = famBuildSpot(), key = (FAM.build.k === 2 && !famClanHome(FAM.me.id) ? 4 : FAM.build.k) + "|" + FAM.me.flag.join(",");
+  if (FAM.ghostKey !== key) { famGhostDrop(); FAM.ghost = famPieceMesh(+key.split("|")[0], FAM.me.flag, true); FAM.ghostKey = key; scene.add(FAM.ghost); }
+  FAM.ghost.position.set(sp.x, sp.y, sp.z); FAM.ghost.rotation.y = -sp.a; FAM.ghost.scale.setScalar(sp.s); const bad = !!famBuildWhyNot(sp); FAM.ghost.userData.own.forEach(m => { m.opacity = bad ? 0.2 : 0.5; }); }
+function famPlace() { const sp = famBuildSpot(), why = famBuildWhyNot(sp); if (why) { toast("Can't build here", why, 2.5); return; }
+  const r1 = v => Math.round(v * 10) / 10; const kind = FAM.build.k === 2 && !famClanHome(FAM.me.id) ? 4 : FAM.build.k; if (kind === 4) toast("Your clan's home!", "This home banner gives the " + famClanTitle(FAM.me.name) + " its land. More banners touching it claim more.", 5);
+  FAM.mine.push([kind, r1(sp.x), r1(sp.y), r1(sp.z), Math.round(sp.a * 100) / 100, Math.round(sp.s * 100) / 100]); famBuildHud(); }
+function famTakeBack() { if (!FAM.mine.length) return; const sp = famBuildSpot(); let bi = -1, bd = 1e9; FAM.mine.forEach((p, i) => { const d = Math.hypot(p[1] - sp.x, p[3] - sp.z); if (d < bd) { bd = d; bi = i; } });
+  if (bi >= 0 && bd < 3 * sp.s + 2) FAM.mine.splice(bi, 1); else FAM.mine.pop(); famBuildHud(); }
+function famBuildToggle(on) { if (on === undefined) on = !FAM.build; if (on && !FAM.me) { toast("Families build together", "Start or join a family first (Play together, P).", 3); return; } if (on && !started) return;
+  FAM.build = on ? { k: (FAM.build && FAM.build.k) || 0, rot: 0 } : null; if (!on) famGhostDrop(); else { try { $("mp").hidden = true; } catch (e) {} toast("Building", "1 Wall · 2 Door · 3 Banner · 4 Bed. Mouse wheel turns it, click places it, Backspace takes one back, Esc stops.", 5); } famBuildHud(); }
+function famBuildHud() { const el = $("famBuild"); if (!el) return; el.hidden = !FAM.build; if (!FAM.build) return;
+  el.querySelectorAll("button[data-k]").forEach(b => b.classList.toggle("on", +b.dataset.k === FAM.build.k)); $("famBuildN").textContent = FAM.mine.length + " / " + FAM_PIECES + " pieces"; }
+const FAM_PIECE_NAMES = ["Wall", "Door", "Banner", "Bed"];
+addEventListener("keydown", e => { if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if (e.code === "Backquote" && started && !e.repeat) { e.preventDefault(); e.stopImmediatePropagation(); famBuildToggle(); return; }
+  if (!FAM.build) return; const k = e.key;
+  if (/^[1-4]$/.test(k)) { e.preventDefault(); e.stopImmediatePropagation(); FAM.build.k = +k - 1; famBuildHud(); return; }   /* while building, number keys pick pieces (not abilities) */
+  if (k === "Backspace") { e.preventDefault(); e.stopImmediatePropagation(); famTakeBack(); return; }
+  if (k === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); famBuildToggle(false); return; }
+  if (k === "q" || k === "Q") { e.stopImmediatePropagation(); FAM.build.rot -= Math.PI / 12; return; } }, true);
+addEventListener("pointerdown", e => { if (!FAM.build || !started || e.button !== 0 || !document.pointerLockElement) return; if (e.target && e.target.closest && e.target.closest("#famBuild")) return; e.preventDefault(); e.stopImmediatePropagation(); famPlace(); }, true);
+addEventListener("wheel", e => { if (!FAM.build || !started || (e.target && e.target.closest && e.target.closest(".card"))) return; e.preventDefault(); e.stopImmediatePropagation(); FAM.build.rot += Math.sign(e.deltaY) * Math.PI / 12; }, { capture: true, passive: false });
+
+/* ---------- territory, guards and scouts, beds, healers, foragers ---------- */
+const famTerrR = b => b.big ? Math.max(60, 12 * b.s) : Math.max(30, 12 * b.s);
+function famClanHome(fid) { return FAM.banners.find(b => b.fid === fid && b.home) || null; }
+/* a clan's land only counts banners joined to its home banner */
+function famLand(fid) { const all = FAM.banners.filter(b => b.fid === fid), home = all.find(b => b.home), conq = all.filter(b => b.conq); if (!home && !conq.length) return []; const land = (home ? [home] : []).concat(conq), rest = all.filter(b => !b.home && !b.conq); let grew = true;
+  while (grew) { grew = false; for (let i = rest.length - 1; i >= 0; i--) { const b = rest[i]; if (land.some(l => Math.hypot(l.x - b.x, l.z - b.z) <= famTerrR(l) + famTerrR(b) * 0.2)) { land.push(b); rest.splice(i, 1); grew = true; } } } return land.slice(0, 9 + conq.length); }
+function famAllLand() { const out = []; new Set(FAM.banners.map(b => b.fid)).forEach(fid => famLand(fid).forEach(b => out.push(b))); return out; }
+function famTerrAt(x, z) { let best = null, bd = 1e9; famAllLand().forEach(b => { const d = Math.hypot(x - b.x, z - b.z); if (d < famTerrR(b) && d < bd) { bd = d; best = b; } }); return best; }
+function famTerrTick(dt) { if ((FAM.terrT -= dt) > 0) return; FAM.terrT = 0.5; if (!started || player.dead) return;
+  const b = famTerrAt(player.x, player.z), id = b ? b.fid : "";
+  if (id !== FAM.terr) { FAM.terr = id; if (b) { const mine = FAM.me && b.fid === FAM.me.id; toast(mine ? "Home territory" : "Clan territory", mine ? "You're in your " + famClanTitle(b.name) + "'s territory." : "You've entered the " + famClanTitle(b.name) + "'s territory.", 3.5); } }
+  /* Guards and Scouts: a warning when someone outside the family walks in, while they're in their own territory themselves */
+  const job = FAM.me && FAM.me.job, watch = (job === "Guard" || job === "Scout") && b && b.fid === FAM.me.id; FAM.inT = FAM.inT || new Map();
+  MP.others.forEach((o, peer) => { if (!o.st || !o.st.pl || o.gx == null) return; const ob = famTerrAt(o.gx, o.gz), inMine = !!(FAM.me && ob && ob.fid === FAM.me.id) && !mpSameFam(o.st), was = FAM.inT.get(peer);
+    FAM.inT.set(peer, inMine); if (inMine && !was && watch) { toast("Someone's in your territory!", mpPeerName(o.st) + (o.st.E && CREATURES[o.st.E[0]] ? " (" + CREATURES[o.st.E[0]].name + ")" : "") + " just walked into the " + famClanTitle(FAM.me.name) + "'s territory.", 4); try { if (typeof sfx === "function") sfx("alert"); } catch (e) {} } }); }
+function famBedTick(dt) { if (!(player.sleep > 0) || !FAM.me) return; const onBed = FAM.beds.some(b => b.fid === FAM.me.id && Math.hypot(player.x - b.x, player.z - b.z) < 0.8 * b.s + 0.4 && Math.abs(player.y - b.y) < b.s);
+  if (!onBed) return; player.hp = Math.min(maxHp(), player.hp + maxHp() * 0.05 * dt); if (!FAM.bedTold) { FAM.bedTold = true; toast("A cozy family bed", "You heal faster sleeping here.", 3); } }
+/* Healer (Petra): hold X to heal family near you over a few seconds. A quick tap of X still sits. */
+const FAM_HEAL = { down: 0, sit0: 0, cd: 0, t: 0, fx: null };
+addEventListener("keydown", e => { if (e.repeat || e.key.toLowerCase() !== "x" || !started || (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) return; if (FAM.me && FAM.me.job === "Healer") { FAM_HEAL.down = performance.now(); FAM_HEAL.sit0 = player.sit; } }, true);
+addEventListener("keyup", e => { if (e.key.toLowerCase() === "x") FAM_HEAL.down = 0; });
+function famHealTick(dt) { if (FAM_HEAL.cd > 0) FAM_HEAL.cd -= dt;
+  if (FAM_HEAL.down && performance.now() - FAM_HEAL.down > 550) { FAM_HEAL.down = 0; player.sit = FAM_HEAL.sit0;
+    if (FAM_HEAL.cd > 0) toast("Still resting", "You can heal again in " + Math.ceil(FAM_HEAL.cd) + " s.", 2);
+    else { const R = 10 + 4 * famMyH(); let n = 0; MP.others.forEach((o, peer) => { if (o.st && o.st.pl && mpSameFam(o.st) && o.gx != null && Math.hypot(o.gx - player.x, o.gz - player.z) < R) { mpMsg(peer, "fhe", [4]); n++; } });
+      FAM_HEAL.cd = 25; FAM_HEAL.t = 4; toast(n ? "Healing your family" : "No family close enough", n ? "Stay close for a few seconds." : "Healing reaches family within " + Math.round(R) + " m.", 2.5); if (!n) FAM_HEAL.cd = 3; } }
+  if (FAM_HEAL.t > 0) { FAM_HEAL.t -= dt; if (!FAM_HEAL.fx) { FAM_HEAL.fx = new THREE.Mesh(new THREE.RingGeometry(.8, 1, 40), new THREE.MeshBasicMaterial({ color: 0x8dffb0, transparent: true, opacity: .7, side: THREE.DoubleSide, depthWrite: false })); FAM_HEAL.fx.rotation.x = -Math.PI / 2; scene.add(FAM_HEAL.fx); }
+    const k = 1 - (FAM_HEAL.t % 1); FAM_HEAL.fx.position.set(player.x, player.y + 0.1, player.z); FAM_HEAL.fx.scale.setScalar((2 + 8 * k) * Math.max(.5, famMyH() / 1.5)); FAM_HEAL.fx.material.opacity = .7 * (1 - k); }
+  else if (FAM_HEAL.fx) { scene.remove(FAM_HEAL.fx); FAM_HEAL.fx.geometry.dispose(); FAM_HEAL.fx.material.dispose(); FAM_HEAL.fx = null; }
+  if (FAM.healIn > 0) { FAM.healIn -= dt; player.hp = Math.min(maxHp(), player.hp + maxHp() * 0.08 * dt); } }
+MP_HANDLERS.fhe = (peer, d, st) => { if (!mpSameFam(st) || player.dead || !started) return; FAM.healIn = Math.max(0, Math.min(5, +(Array.isArray(d) && d[0]) || 4)); toast(famStName(st) + " is healing you", "", 2.5); };
+/* Forager (Petra: "carries extra food for the clan"): eating when full fills a pouch; hungry family close by eat from it */
+FAM.pouch = 0;
+function famForageTick(dt) { if (!FAM.me || FAM.me.job !== "Forager") return; if (player.eating && player.food >= 99) FAM.pouch = Math.min(100, FAM.pouch + 10 * dt);
+  if ((FAM.feedT = (FAM.feedT || 0) - dt) > 0 || FAM.pouch < 5) return; FAM.feedT = 1.5;
+  MP.others.forEach((o, peer) => { if (FAM.pouch < 5 || !o.st || !o.st.pl || !mpSameFam(o.st) || o.gx == null || Math.hypot(o.gx - player.x, o.gz - player.z) > 8 + 3 * famMyH()) return; const fd = Array.isArray(o.st.fd) ? +o.st.fd[0] : 100; if (fd > 55) return;
+    const give = Math.min(FAM.pouch, 20); FAM.pouch -= give; mpMsg(peer, "ffd", [give]); toast("You fed " + mpPeerName(o.st), Math.round(FAM.pouch) + " food left in your pouch.", 2); }); }
+MP_HANDLERS.ffd = (peer, d, st) => { if (!mpSameFam(st) || player.dead || !started) return; const n = Math.max(0, Math.min(20, +(Array.isArray(d) && d[0]) || 0)); player.food = Math.min(100, player.food + n); toast(famStName(st) + " shared food with you", "+" + Math.round(n) + " food", 2.5); };
+MP.stateHooks.push(st => { if (FAM.me && started) st.fd = [Math.round(player.food)]; else st.fd = null; });
+
+/* ---------- each frame ---------- */
 function famNear() { let n = 0; if (!mpMyFam()) return 0; MP.others.forEach(o => { if (o.st && o.st.pl && mpSameFam(o.st) && Math.hypot(o.gx - player.x, o.gz - player.z) < FAM_HEAL_R) n++; }); return n; }
-function famTick(dt) { famNestsTick();
+function famTick(dt) { famNestsTick(); famPiecesTick(dt); famBuildTick(); famTerrTick(dt); famBedTick(dt); famHealTick(dt); famForageTick(dt);
   if (!player.dead && player.hp > 0 && famNear() && player.food > 10 && player.water > 10) { player.hp = Math.min(maxHp(), player.hp + dt * maxHp() * 0.004);
     if (!FAM.healTold) { FAM.healTold = true; toast("Your family is close", "You heal a little faster near family.", 3.5); } }
   if (mapOpen && (FAM.mapT -= dt) <= 0) { FAM.mapT = 1; drawMap(); } }
 { const _mt = mpTick; mpTick = function (dt) { _mt(dt); if (MP.room) try { famTick(dt); } catch (e) { console.warn("family", e); } }; }
-{ const _dm = drawMap; drawMap = function () { _dm(); if (!MP.room || !mpMyFam()) return; try {
+/* the map: family members, nests, and every clan's territory in its flag colour */
+{ const _dm = drawMap; drawMap = function () { _dm(); if (!MP.room) return; try {
     const cv2 = $("mapCv"), W = cv2.width, Hh = cv2.height, g = cv2.getContext("2d"), k = Math.min(W / MW, Hh / MH), ox = (W - MW * k) / 2, oy = (Hh - MH * k) / 2, P = (x, z) => [ox + (x - MAP.x0) / MAP.px * k, oy + (z - MAP.z0) / MAP.px * k];
-    g.textAlign = "center"; g.font = "700 13px 'Nunito Sans', sans-serif";
+    famAllLand().forEach(b => { const r = FAM.rosters.get(b.fid), fl = r ? r.fr.flag : FLAG_DEFAULT, [x, y] = P(b.x, b.z), rr = famTerrR(b) / MAP.px * k; g.globalAlpha = .25; g.fillStyle = FLAG_COLS[fl[1]][1]; g.beginPath(); g.arc(x, y, Math.max(4, rr), 0, 7); g.fill(); g.globalAlpha = 1; g.strokeStyle = FLAG_COLS[fl[2]][1]; g.lineWidth = 2; g.stroke(); flagDraw(g, x - 6, y - 4, 12, 8, fl); });
+    if (!mpMyFam()) return; g.textAlign = "center"; g.font = "700 13px 'Nunito Sans', sans-serif";
     famPeers().forEach(p => { const st = p.presence || {}; if (!mpSameFam(st)) return; const nest = famNestOf(st);
       if (nest) { const [x, y] = P(nest.x, nest.z); g.fillStyle = "#7a5634"; g.strokeStyle = "#ffd76a"; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 5, 0, 7); g.fill(); g.stroke(); }
       const o = MP.others.get(p.peer); if (!st.pl || !o || o.gx == null) return; const [x, y] = P(o.gx, o.gz); g.fillStyle = "#ffd76a"; g.strokeStyle = "#2a1e08"; g.lineWidth = 2; g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill(); g.stroke();
       const nm = famStName(st); g.lineWidth = 3; g.strokeStyle = "rgba(10,12,28,0.8)"; g.strokeText(nm, x, y - 10); g.fillStyle = "#ffe9a8"; g.fillText(nm, x, y - 10); }); } catch (e) {} }; }
-/* the P panel: my family and a Leave button; a Family mark next to family members */
-function famPanel() { const box = $("famBox"); if (!box) return; const f = mpMyFam(); box.hidden = !(started && f); if (box.hidden) { FAM.leaveArm = false; return; }
-  $("famName").textContent = f[1]; const n = famPeers().filter(p => mpSameFam(p.presence)).length; $("famCount").textContent = n ? n + (n === 1 ? " family member" : " family members") + " in this room" : "No family in this room right now";
-  $("famLeave").textContent = FAM.leaveArm ? "Sure? Click again" : "Leave family"; }
-{ const _r = mpRender; mpRender = function () { _r(); try { famPanel(); } catch (e) {} }; }
-MP.rowBtns.push((peer, st, li) => { if (!mpSameFam(st)) return; const s = document.createElement("span"); s.className = "famMark"; s.textContent = "Family"; li.insertBefore(s, li.firstChild.nextSibling); });
+/* the clan's little flag beside the family line on name tags */
+{ const _t = mpTag; mpTag = function (text, fam, mine, mg, tt) { const s = _t(text, fam, mine, mg, tt); const fl = fam && FAM.flagOf.get(fam); if (!fl) return s;
+    try { const c = s.material.map.image, g = c.getContext("2d"); g.font = "700 19px 'Nunito Sans', sans-serif"; const tw = Math.min(236, g.measureText(fam).width), x = Math.max(1, 128 - tw / 2 - 10 - 32); g.fillStyle = "rgba(10,10,30,0.55)"; g.fillRect(x - 2, 9, 32, 24); flagDraw(g, x, 11, 28, 20, fl); s.material.map.needsUpdate = true; } catch (e) {}
+    return s; }; }
+/* ---------- the family part of the Play together panel (P), the invite card, the flag maker and the build bar ---------- */
+function famEl(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
+function famSelect(list, val, onch, label, dis) { const s = famEl("select"); s.setAttribute("aria-label", label); list.forEach(v => { const o = famEl("option", "", v || "No job"); o.value = v; if (dis && dis(v)) o.disabled = true; s.append(o); }); s.value = val; s.onchange = () => onch(s.value); return s; }
+function famFlagCv(flag, w, h) { const c = famEl("canvas", "famFlagCv"); c.width = w * 2; c.height = h * 2; c.style.width = w + "px"; c.style.height = h + "px"; flagDraw(c.getContext("2d"), 0, 0, w * 2, h * 2, flag); return c; }
+function famPanel() { const box = $("famBox"); if (!box) return; box.hidden = !MP.room; if (box.hidden) { FAM.leaveArm = false; return; }
+  if (box.contains(document.activeElement) && /^(INPUT|SELECT)$/.test(document.activeElement.tagName)) return;
+  const me = mpMyPeer(), f = FAM.me, ro = famMyRoster();
+  const sig = JSON.stringify([f, ro, FAM.reqs, FAM.leaveArm, started, famPeers().map(p => [p.peer, famStName(p.presence || {})]), FAM.mine.length, famHasMagic()]); if (sig === FAM.panelSig) return; FAM.panelSig = sig; box.innerHTML = "";
+  if (!f) { box.append(famEl("div", "famHead", "Family")); box.append(famEl("div", "famSub", "Start a family to get a clan name and flag, roles and jobs on your name tag, a private family chat, and walls, doors, banners and beds to build together. Your family lasts while you're in this room."));
+    const b = famEl("button", "", "Start a family"); b.onclick = famStart; box.append(b); return; }
+  const founder = !!FAM.ro, head = famEl("div", "famTop"); head.append(famFlagCv(f.flag, 54, 36)); const ht = famEl("div"); const nm = famEl("b", "famClan", famClanTitle(f.name)); ht.append(nm, famEl("div", "famSub", founder ? "You founded this family" : "Founder: " + famPeerName(f.fp))); head.append(ht); box.append(head);
+  if (founder) { const row = famEl("div", "famRow2"); const inp = famEl("input"); inp.id = "famNameIn"; inp.maxLength = 20; inp.placeholder = "Clan name, like Moonfang"; inp.value = f.name; inp.setAttribute("aria-label", "Clan name");
+    const sv = famEl("button", "mpMute", "Rename"); sv.onclick = () => { famRename(inp.value); FAM.panelSig = ""; famPanel(); }; inp.onkeydown = e => { e.stopPropagation(); if (e.key === "Enter") sv.onclick(); };
+    const fb = famEl("button", "mpMute", "Make flag"); fb.onclick = famFlagOpen; row.append(inp, famEl("span", "famClanWord", "clan"), sv, fb); box.append(row); }
+  const mine = famEl("div", "famRow2"); mine.append(famEl("span", "", "You:"), famSelect(FAM_ROLES, f.role, v => famSetRole(me, v), "Your role"),
+    famSelect(FAM_JOBS, f.job || "", v => famSetJob(me, v), "Your job", v => (v === "Spellcaster" && !famHasMagic()) || (ro && famJobFull(ro, v, me)))); box.append(mine);
+  if (f.job && FAM_JOB_TXT[f.job]) box.append(famEl("div", "famSub", FAM_JOB_TXT[f.job]));
+  if (ro) { const ul = famEl("ul", "famMem"); ro.mem.forEach(m => { if (m[0] === me) return; const li = famEl("li"); li.append(famEl("span", "famWho", famPeerName(m[0]) + (m[0] === f.fp ? " (founder)" : "")));
+      if (founder) { li.append(famSelect(FAM_ROLES, m[1], v => famSetRole(m[0], v), "Role"), famSelect(FAM_JOBS, m[3] || "", v => famSetJob(m[0], v), "Job", v => famJobFull(ro, v, m[0])));
+        const mk = famEl("button", "mpMute", "Make founder"); mk.onclick = () => famHandTo(m[0], true); const rm = famEl("button", "mpMute", "Remove"); rm.onclick = () => famRemove(m[0]); li.append(mk, rm); }
+      else { li.append(famEl("span", "famSub", m[1] + (m[3] ? " · " + m[3] : ""))); if (f.job === "Second-in-command" && m[0] !== f.fp) { const rm = famEl("button", "mpMute", "Remove"); rm.onclick = () => famKick(m[0]); li.append(rm); } }
+      ul.append(li); }); if (ul.children.length) box.append(ul); else box.append(famEl("div", "famSub", "No one else yet. Invite players from the list below."));
+    const reqs = founder ? FAM.reqs.map(q => [q.from, q.for]) : ro.rq; if (famCanApprove() && reqs.length) { box.append(famEl("div", "famHead2", "Asking to let someone in"));
+      reqs.forEach(([from, who]) => { const r = famEl("div", "famRow2"); r.append(famEl("span", "", famPeerName(from) + " asks to let " + famPeerName(who) + " in")); const y = famEl("button", "", "Invite"); y.onclick = () => famVouch(who, true); const n = famEl("button", "ghost", "No"); n.onclick = () => famVouch(who, false); r.append(y, n); box.append(r); }); }
+    if (founder && ro.al.length) box.append(famEl("div", "famSub", "Let through your walls: " + ro.al.map(famPeerName).join(", "))); }
+  box.append(famEl("div", "famSub", "Family chat: Tab in the chat box. Family can't bite each other and heal faster together. Build with ` (the key left of 1)."));
+  const btns = famEl("div", "famRow2"); const bb = famEl("button", "", FAM.build ? "Stop building" : "Build"); bb.disabled = !started; bb.onclick = () => famBuildToggle(); const lv = famEl("button", "mpMute", FAM.leaveArm ? "Sure? Click again" : "Leave family");
+  lv.onclick = () => { if (!FAM.leaveArm) { FAM.leaveArm = true; FAM.panelSig = ""; famPanel(); return; } FAM.leaveArm = false; famLeave(); }; btns.append(bb, famEl("span", "famSub", FAM.mine.length + " / " + FAM_PIECES + " pieces placed"), lv); box.append(btns); }
+{ const _r = mpRender; mpRender = function () { _r(); try { FAM.panelSig = ""; famPanel(); } catch (e) { console.warn("family panel", e); } }; }
+/* the player list: family mark, clan, and Invite / Ask / Let through buttons */
+MP.rowBtns.push((peer, st, li) => { const f = mpFamOf(st), same = mpSameFam(st), add = (el) => li.append(el);
+  if (f) { const s = famEl("span", same ? "famMark" : "famMark famOther", same ? "Family · " + f[2] : f[4]); li.insertBefore(s, li.firstChild.nextSibling); }
+  if (!FAM.me || same) return; const busy = f && (FAM.rosters.get(f[0]) || { fr: { mem: [] } }).fr.mem.length > 1;
+  if (famCanInvite()) { const sent = [...FAM.out.values()].some(o => o.peer === peer); const b = famEl("button", "mpMute", sent ? "Invited" : "Invite to family"); b.disabled = sent || busy; b.title = busy ? "They're in another family" : ""; b.onclick = () => FAM.ro ? famInvite(peer) : famVouch(peer, true); add(b); }
+  else { const asked = FAM.asked && FAM.asked.get(peer) && famNow() - FAM.asked.get(peer) < 60000; const b = famEl("button", "mpMute", asked ? "Asked the founder" : "Ask founder to add"); b.disabled = asked || busy; b.onclick = () => famAskFounder(peer); add(b); }
+  if (FAM.ro) { const on = FAM.ro.al.includes(peer); const b = famEl("button", "mpMute", on ? "Stop letting through walls" : "Let through walls"); b.onclick = () => famAllow(peer, !on); add(b); } });
+
+/* ---------- flag maker (founder) ---------- */
+function famFlagOpen() { if (!FAM.ro) return; FAM.flagEdit = FAM.ro.flag.slice(); const w = $("famFlagWin"); w.hidden = false; famFlagRender(); }
+function famFlagRender() { const st = FAM.flagEdit; if (!st) return; const big = $("famFlagBig"); flagDraw(big.getContext("2d"), 0, 0, big.width, big.height, st);
+  const fill = (id, list, k, mk) => { const row = $(id); if (!row.children.length) list.forEach((n, i) => row.append(mk(n, i))); row.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(st[k] === +b.dataset.v))); };
+  const chip = (k, f) => (n, i) => { const b = famEl("button"); b.dataset.v = i; b.title = n; b.setAttribute("aria-label", n); const c = famEl("canvas"); c.width = 84; c.height = 56; flagDraw(c.getContext("2d"), 0, 0, 84, 56, f(i)); b.append(c); b.onclick = () => { FAM.flagEdit[k] = i; famFlagRender(); }; return b; };
+  const sw = k => (c, i) => { const b = famEl("button", "famSw"); b.dataset.v = i; b.title = c[0]; b.setAttribute("aria-label", c[0]); b.style.background = c[1]; b.onclick = () => { FAM.flagEdit[k] = i; famFlagRender(); }; return b; };
+  fill("famFD", FLAG_DESIGNS, 0, chip(0, i => [i, 13, 6, 0, 0])); fill("famFE", FLAG_EMBLEMS, 3, chip(3, i => [0, 12, 0, i, 0])); fill("famFA", FLAG_COLS, 1, sw(1)); fill("famFB", FLAG_COLS, 2, sw(2)); fill("famFC", FLAG_COLS, 4, sw(4)); }
+
+/* ---------- the page bits ---------- */
 (function famUI() { const css = document.createElement("style");
-  css.textContent = "#famAsk{position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:31;width:min(460px,calc(100% - 32px));padding:14px 18px;text-align:center}#famAsk[hidden]{display:none}#famAsk p{margin:0 0 10px;font-size:15px;line-height:1.35}#famAsk button{margin:0 6px}"
-    + "#famNests{margin:0 0 14px;padding:12px 14px;border-radius:14px;background:rgba(255,215,106,.08);border:1px solid rgba(255,215,106,.35)}#famNests[hidden]{display:none}#famNests h3{margin:0 0 4px;font-size:16px}.famSub{font-size:13px;opacity:.8;margin-bottom:8px}.famMsg{opacity:1;color:#ffe9a8;margin:8px 0 0}.famRow{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:5px 0;flex-wrap:wrap}.famRow span{flex:1;min-width:180px}"
-    + "#famBox{margin:10px 0;padding:10px 12px;border-radius:12px;background:rgba(255,215,106,.08);border:1px solid rgba(255,215,106,.35)}#famBox[hidden]{display:none}#famBox b{color:#ffd76a}#famBox .famSub{margin:2px 0 8px}.famMark{display:inline-block;margin:0 6px;padding:1px 8px;border-radius:9px;background:#ffd76a;color:#2a1e08;font-size:12px;font-weight:700}";
+  css.textContent = "#famAsk,#famInv{position:fixed;left:50%;top:70px;transform:translateX(-50%);z-index:31;width:min(460px,calc(100% - 32px));padding:14px 18px;text-align:center}#famAsk[hidden],#famInv[hidden]{display:none}#famAsk p,#famInv p{margin:0 0 10px;font-size:15px;line-height:1.35}#famAsk button,#famInv button{margin:0 6px}#famInv canvas{width:90px;height:60px;border-radius:4px;display:block;margin:0 auto 8px;box-shadow:0 3px 10px rgba(0,0,0,.35)}#famInv label{display:block;margin:0 0 10px;font-size:14px}"
+    + "#famNests{margin:0 0 14px;padding:12px 14px;border-radius:14px;background:rgba(255,215,106,.08);border:1px solid rgba(255,215,106,.35)}#famNests[hidden]{display:none}#famNests h3{margin:0 0 4px;font-size:16px}.famSub{font-size:13px;opacity:.8;margin-bottom:6px}.famMsg{opacity:1;color:#ffe9a8;margin:8px 0 0}.famRow{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:5px 0;flex-wrap:wrap}.famRow span{flex:1;min-width:180px}"
+    + "#famBox{margin:10px 0;padding:10px 12px;border-radius:12px;background:rgba(255,215,106,.08);border:1px solid rgba(255,215,106,.35)}#famBox[hidden]{display:none}.famHead{font-weight:700;color:#ffd76a;margin-bottom:4px}.famHead2{font-weight:700;margin:8px 0 4px}.famTop{display:flex;gap:10px;align-items:center;margin-bottom:8px}.famFlagCv{border-radius:3px;box-shadow:0 2px 6px rgba(0,0,0,.35);flex:none}.famClan{color:#ffd76a;font-size:17px}"
+    + ".famRow2{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}.famRow2 input{flex:1;min-width:120px}.famClanWord{opacity:.8}.famMem{list-style:none;margin:6px 0;padding:0}.famMem li{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:4px 0;border-top:1px solid rgba(255,255,255,.08)}.famWho{font-weight:700;min-width:90px}"
+    + ".famMark{display:inline-block;margin:0 6px;padding:1px 8px;border-radius:9px;background:#ffd76a;color:#2a1e08;font-size:12px;font-weight:700}.famOther{background:#bfe8a8}"
+    + "#famFlagWin{position:fixed;inset:0;display:grid;place-items:center;background:rgba(6,6,20,.6);z-index:33}#famFlagWin[hidden]{display:none}#famFlagWin .card{width:min(640px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;padding:20px 22px}#famFlagWin h2{margin:0 0 10px}#famFlagBig{width:min(300px,100%);aspect-ratio:3/2;border-radius:5px;box-shadow:0 5px 16px rgba(0,0,0,.4)}"
+    + ".famFRow{display:flex;flex-wrap:wrap;gap:5px;margin:4px 0 10px}.famFRow button{border:2px solid transparent;background:none;padding:0;border-radius:5px;cursor:pointer;line-height:0}.famFRow button[aria-pressed=true]{border-color:#ffd76a}.famFRow canvas{width:42px;height:28px;border-radius:3px}.famFRow .famSw{width:26px;height:26px;border-radius:50%;border:2px solid rgba(255,255,255,.3)}.famFRow .famSw[aria-pressed=true]{box-shadow:0 0 0 3px #ffd76a}.famFL{font-size:12px;letter-spacing:.06em;text-transform:uppercase;opacity:.75;font-weight:700}"
+    + "#famBuild{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:30;display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:center;padding:8px 12px;max-width:calc(100% - 32px)}#famBuild[hidden]{display:none}#famBuild button.on{background:#ffd76a;color:#2a1e08}#famBuild small{opacity:.8}";
   document.head.append(css);
   const a = document.createElement("div"); a.id = "famAsk"; a.className = "plate"; a.hidden = true; a.innerHTML = '<p id="famAskTxt"></p><button id="famYes">Accept (Y)</button><button id="famNo" class="ghost">Say no (Backspace)</button>'; document.body.append(a);
   $("famYes").onclick = () => famAnswer(true); $("famNo").onclick = () => famAnswer(false);
-  const box = document.createElement("div"); box.id = "famBox"; box.hidden = true; box.innerHTML = '<div>Your family: <b id="famName"></b></div><div class="famSub" id="famCount"></div><div class="famSub">Family members see each other on the map, can chat privately (Tab in the chat box), can\'t bite each other, and heal a little faster together.</div><button id="famLeave" class="mpMute">Leave family</button>';
+  const iv = document.createElement("div"); iv.id = "famInv"; iv.className = "plate"; iv.hidden = true; iv.innerHTML = '<canvas id="famInvFlag" width="90" height="60"></canvas><p id="famInvTxt"></p><label>Your role: <select id="famInvRole"></select></label><button id="famInvYes">Join (Y)</button><button id="famInvNo" class="ghost">No thanks (Backspace)</button>'; document.body.append(iv);
+  FAM_ROLES.forEach(r => { const o = famEl("option", "", r); o.value = r; $("famInvRole").append(o); }); $("famInvRole").value = "Child"; $("famInvRole").addEventListener("keydown", e => e.stopPropagation());
+  $("famInvYes").onclick = () => famInvAnswer(true); $("famInvNo").onclick = () => famInvAnswer(false);
+  const box = document.createElement("div"); box.id = "famBox"; box.hidden = true; box.addEventListener("keydown", e => e.stopPropagation());
   const card = $("mp") && $("mp").querySelector(".card"), lab = card && card.querySelector(".mpL"); if (lab) lab.after(box); else if (card) card.append(box);
-  $("famLeave").onclick = () => { if (!FAM.leaveArm) { FAM.leaveArm = true; famPanel(); return; } FAM.leaveArm = false; const f = player.fam; player.fam = null; save(); toast("You left " + (f ? f[1] : "your family"), "", 3); mpRender(); };
-  setInterval(() => { try { const b = player.baby; if (player.dead && b && b.nest && !b.shareOff) { b.shareOff = 1; save(); }   /* the parent died: that nest is closed to friends (a new egg in a new nest opens one) */
-    famSlotsRender(false); famAskRender(); if (!started && FAM.nests.size) [...FAM.nests.keys()].forEach(famNestDrop); } catch (e) { console.warn("family ui", e); } }, 500); })();
-window.__fam = { FAM, famRollBaby, famAsk, famAnswer, famNear };
+  const fw = document.createElement("div"); fw.id = "famFlagWin"; fw.hidden = true; fw.innerHTML = '<div class="card"><h2>Your clan\'s flag</h2><canvas id="famFlagBig" width="600" height="400"></canvas>'
+    + '<div class="famFL">Design</div><div class="famFRow" id="famFD"></div><div class="famFL">Colour 1</div><div class="famFRow" id="famFA"></div><div class="famFL">Colour 2</div><div class="famFRow" id="famFB"></div><div class="famFL">Emblem</div><div class="famFRow" id="famFE"></div><div class="famFL">Emblem colour</div><div class="famFRow" id="famFC"></div>'
+    + '<button id="famFlagOk">Use this flag</button> <button id="famFlagNo" class="ghost">Cancel</button></div>'; document.body.append(fw);
+  fw.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Escape") fw.hidden = true; }); fw.addEventListener("pointerdown", e => e.stopPropagation());
+  $("famFlagOk").onclick = () => { famSetFlag(FAM.flagEdit); fw.hidden = true; toast("New flag!", "Your banners and name tags show it now.", 3); }; $("famFlagNo").onclick = () => { fw.hidden = true; };
+  const bh = document.createElement("div"); bh.id = "famBuild"; bh.className = "plate"; bh.hidden = true;
+  bh.innerHTML = FAM_PIECE_NAMES.map((n, i) => '<button data-k="' + i + '">' + (i + 1) + " " + n + "</button>").join("") + '<small>Wheel or Q: turn · Click: place · Backspace: take back · Esc: done</small><small id="famBuildN"></small><button id="famBuildX" class="ghost">Done</button>';
+  document.body.append(bh); bh.querySelectorAll("button[data-k]").forEach(b => b.onclick = e => { e.stopPropagation(); FAM.build.k = +b.dataset.k; famBuildHud(); }); $("famBuildX").onclick = () => famBuildToggle(false); bh.addEventListener("pointerdown", e => e.stopPropagation());
+  setInterval(() => { try { if (MP.room) famSync(); const b = player.baby; if (player.dead && b && b.nest && !b.shareOff) { b.shareOff = 1; save(); }   /* the parent died: that nest is closed to friends (a new egg in a new nest opens one) */
+    famSlotsRender(false); famAskRender(); famInvRender(false); if (!$("mp").hidden) famPanel();
+    if (!started) { if (FAM.nests.size) [...FAM.nests.keys()].forEach(famNestDrop); if (FAM.meshes.size) famPiecesClear(); if (FAM.build) famBuildToggle(false); } } catch (e) { console.warn("family ui", e); } }, 250); })();
+window.__fam = { FAM, famRollBaby, famAsk, famAnswer, famNear, famStart, famInvite, famInvAnswer, famAskFounder, famSetRole, famSetJob, famRemove, famLeave, famHandTo, famAllow, famRename, famSetFlag, famVouch, famKick, famBuildToggle, famPlace, famTakeBack, famSync, famTerrAt, famLand };
+/* ---------- clan rivalry (Petra 2026-12-01) ----------
+   RAIDS: a member of another clan can knock down a clan's banners by attacking them (about 8 bites). That takes away the land those banners
+   claimed, but never the home banner: home land can only be won in a duel.
+   DUELS: a founder challenges another clan's founder, who has to accept. Each founder picks who fights. The two fighters go to the duel arena,
+   a walled ring far away from everything; anyone in the room can watch from the stands. Nobody dies: the first one down to 15% health loses
+   (after 3 minutes, whoever has more health left wins). The winning clan takes all the loser's land, home included: the loser's banners come down
+   and the winner gets banners in the same spots. The challenger's game runs the duel and shares it in its presence:
+   du = [duel id, clan A, fighter A, clan B, fighter B, phase 0 picking / 1 get ready / 2 fight / 3 over, phase end time, winner clan, A name, B name]. */
+const FAM_BANNER_HP = 300, DUEL_R = 26, DUEL_WALL = 30, DUEL_GET_READY = 8000, DUEL_FIGHT = 180000, DUEL_END = 8000;
+const DUEL = { host: null, ask: null, pickFor: null, me: null, back: null, watching: false, arena: null, mesh: null, seen: "", told: "" };
+FAM.bhp = new Map();
+/* conquered banners (kind 5 from a banner, 6 from a home banner) count as land wherever they are (famLand) */
+
+/* ---------- raids ---------- */
+function famBannerAt(x, z, r, notFid) { let best = null, bd = 1e9; FAM.banners.forEach(b => { if (b.home || b.fid === notFid) return; const d = Math.hypot(b.x - x, b.z - z) - 0.3 * b.s; if (d < r && d < bd) { bd = d; best = b; } }); return best; }
+{ const _h = mpTryHit; mpTryHit = function (m, reach, s) { if (_h(m, reach, s)) return true; if (!FAM.me || !m) return false;
+    const b = famBannerAt(m.x, m.z, reach + 0.6 + s, FAM.me.id); if (!b || !b.peer) return false; const dmg = Math.max(5, Math.min(80, Math.round(CR().bite[player.stage] * famGuardK())));
+    mpMsg(b.peer, "fbh", [mpR(b.x), mpR(b.z), dmg]); toast("You hit the " + famClanTitle(b.name) + "'s banner", "-" + dmg, 1.2); return true; }; }
+MP_HANDLERS.fbh = (peer, d, st) => { if (!FAM.me || !Array.isArray(d) || mpSameFam(st) || !mpFamOf(st)) return; const x = +d[0], z = +d[1], dmg = Math.max(0, Math.min(80, +d[2] || 0));
+  const i = FAM.mine.findIndex(p => (p[0] === 2 || p[0] === 5 || p[0] === 6) && Math.abs(p[1] - x) < 0.6 && Math.abs(p[3] - z) < 0.6); if (i < 0) return; const key = FAM.mine[i].join(",");
+  const hp = (FAM.bhp.has(key) ? FAM.bhp.get(key) : FAM_BANNER_HP) - dmg; FAM.bhp.set(key, hp);
+  if (!FAM.raidT || FAM.raidT < T - 6) { FAM.raidT = T; toast("Your banner is under attack!", famStName(st) + " of the " + (mpFamOf(st) || [])[4] + " is knocking it down.", 3.5); }
+  if (hp <= 0) { FAM.mine.splice(i, 1); FAM.bhp.delete(key); mpMsg(peer, "fbk", [FAM.me.name]); toast("A banner fell", famStName(st) + " knocked down one of your banners. That land isn't yours any more.", 5); famBuildHud(); } };
+MP_HANDLERS.fbk = (peer, d) => { toast("Banner down!", "You knocked down a " + famClanTitle(famClanName(Array.isArray(d) ? d[0] : "")) + " banner.", 4); };
+
+/* ---------- the duel arena: a flat meadow far from villages, shrines, caves and the Market (the same spot in every game) ---------- */
+function duelArena() { if (DUEL.arena) return DUEL.arena; let best = null, bs = 1e9; const hx = typeof MK_HALL !== "undefined" ? MK_HALL.x : 0, hz = typeof MK_HALL !== "undefined" ? MK_HALL.z : 0;
+  const away = (x, z) => !VPADS.some(v => Math.hypot(v.x - x, v.z - z) < (v.Rc || 54) + 60) && !SPADS.some(v => Math.hypot(v.x - x, v.z - z) < (v.r || 30) + 60) && !SHELTERS.some(q => Math.hypot(q.x - x, q.z - z) < 70) && !burrows.some(b => Math.hypot(b.cx - x, b.cz - z) < 70) && riverDist(x, z) > 60;
+  for (let d = 1300; d <= 2100; d += 100) for (let a = 0; a < 6.283; a += 0.35) { const x = hx + Math.cos(a) * d, z = hz + Math.sin(a) * d; if (x < WG.x0 + 300 || x > WG.x1 - 300 || z < WG.z0 + 300 || z > WG.z1 - 300 || !away(x, z)) continue;
+    let lo = 1e9, hi = -1e9; for (let i = 0; i < 16; i++) for (const rr of [0, 20, 40]) { const h = H(x + Math.cos(i / 16 * 6.283) * rr, z + Math.sin(i / 16 * 6.283) * rr); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    if (lo < WATER + 1.5) continue; const sc = hi - lo + d * 0.002; if (sc < bs) { bs = sc; best = { x, z }; } }
+  if (!best) best = { x: hx + 1500, z: hz }; best.y = H(best.x, best.z); DUEL.arena = best; return best; }
+function duelMesh() { if (DUEL.mesh) return DUEL.mesh; const A = duelArena(), g = new THREE.Group(), M = famMats();
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(DUEL_WALL, DUEL_WALL + 1, 1.2, 64), M.stone); floor.position.y = 0.3; floor.receiveShadow = true; g.add(floor);
+  for (let i = 0; i < 48; i++) { const a = i / 48 * Math.PI * 2, w = new THREE.Mesh(new THREE.BoxGeometry(4.1, 3, 1), M.stone); w.position.set(Math.cos(a) * DUEL_WALL, 1.5, Math.sin(a) * DUEL_WALL); w.rotation.y = -a + Math.PI / 2; w.castShadow = true; g.add(w); }
+  for (let ring = 0; ring < 3; ring++) { const r = DUEL_WALL + 3 + ring * 2.2, st = new THREE.Mesh(new THREE.CylinderGeometry(r + 1.1, r + 1.1, 1 + ring * 1.4, 64, 1, true), M.wood); st.position.y = (1 + ring * 1.4) / 2; g.add(st); const top = new THREE.Mesh(new THREE.RingGeometry(r - 1.1, r + 1.1, 64), M.wood); top.rotation.x = -Math.PI / 2; top.position.y = 1 + ring * 1.4; g.add(top); }
+  g.position.set(A.x, A.y, A.z); scene.add(g); DUEL.mesh = g; return g; }
+
+/* ---------- challenge, pick, run ---------- */
+const duelHostSt = () => { let out = null; if (DUEL.host) return { du: duelOf({ du: duelOut() }), peer: mpMyPeer() }; famPeers().forEach(p => { const d = duelOf(p.presence); if (d && !out) out = { du: d, peer: p.peer }; }); return out; };
+function duelOf(st) { const d = st && st.du; if (!Array.isArray(d) || typeof d[0] !== "string" || typeof d[1] !== "string" || typeof d[3] !== "string") return null; return { id: d[0], a: d[1], fa: d[2] || "", b: d[3], fb: d[4] || "", ph: d[5] | 0, t: +d[6] || 0, win: d[7] || "", an: famClanName(d[8]), bn: famClanName(d[9]) }; }
+function duelOut() { const h = DUEL.host; return h ? [h.id, h.a, h.fa, h.b, h.fb, h.ph, h.t, h.win, h.an, h.bn] : null; }
+MP.stateHooks.push(st => { st.du = DUEL.host ? duelOut() : null; st.dh = DUEL.me ? Math.round(player.hp / maxHp() * 100) : null; });
+function duelChallenge(peer, st) { if (!FAM.ro || DUEL.host || duelHostSt()) { toast("A duel is already on", "Wait for it to finish.", 3); return; } const f = mpFamOf(st); if (!f || f[5] !== peer) return;
+  DUEL.host = { id: famNewId(), a: FAM.ro.id, fa: "", b: f[0], fb: "", ph: -1, t: Date.now() + 60000, win: "", an: FAM.ro.name, bn: (FAM.rosters.get(f[0]) || { fr: { name: "" } }).fr.name, peerB: peer };
+  mpMsg(peer, "dc", [DUEL.host.id, FAM.ro.id, FAM.ro.name]); toast("Challenge sent", "The " + famClanTitle(DUEL.host.bn) + "'s founder has to accept.", 3); mpRender(); }
+MP_HANDLERS.dc = (peer, d, st) => { const on = duelHostSt(); if (!FAM.ro || !Array.isArray(d) || DUEL.host || DUEL.ask || on && on.du.id !== d[0]) { mpMsg(peer, "dn", [d && d[0], "busy"]); return; } DUEL.ask = { peer, id: String(d[0]).slice(0, 12), a: String(d[1]).slice(0, 12), an: famClanName(d[2]), t: famNow() }; duelCard(); };
+MP_HANDLERS.dn = (peer, d) => { if (!DUEL.host || !Array.isArray(d) || d[0] !== DUEL.host.id) return; toast("Challenge turned down", "The " + famClanTitle(DUEL.host.bn) + " said no.", 3); DUEL.host = null; mpRender(); };
+MP_HANDLERS.dy = (peer, d) => { const h = DUEL.host; if (!h || !Array.isArray(d) || d[0] !== h.id || peer !== h.peerB) return; h.ph = 0; h.t = Date.now() + 60000; DUEL.pickFor = h.id; duelCard(); toast("Challenge accepted!", "Pick who fights for the " + famClanTitle(h.an) + ".", 4); };
+MP_HANDLERS.dp = (peer, d) => { const h = DUEL.host; if (!h || !Array.isArray(d) || d[0] !== h.id || peer !== h.peerB || typeof d[1] !== "string") return; const r = FAM.rosters.get(h.b); if (!r || !r.fr.mem.some(m => m[0] === d[1])) return; h.fb = d[1]; duelMaybeStart(); };
+MP_HANDLERS.dl = (peer, d) => { const h = DUEL.host; if (!h || h.ph !== 2 || !Array.isArray(d) || d[0] !== h.id || (peer !== h.fa && peer !== h.fb)) return; duelFinish(peer === h.fa ? h.b : h.a); };
+function duelLoseMe() { const h = DUEL.host, D = duelHostSt(); if (!D) return; if (h) { if (h.ph === 2) duelFinish(mpMyPeer() === h.fa ? h.b : h.a); } else mpMsg(D.peer, "dl", [D.du.id]); }
+function duelAnswer(yes) { const q = DUEL.ask; DUEL.ask = null; duelCard(); if (!q || !famHere(q.peer)) return; mpMsg(q.peer, yes ? "dy" : "dn", [q.id]); if (yes) { DUEL.pickFor = q.id; DUEL.pickPeer = q.peer; duelCard(); } }
+function duelPick(peer) { const id = DUEL.pickFor; DUEL.pickFor = null; duelCard(); if (DUEL.host && DUEL.host.id === id) { DUEL.host.fa = peer; duelMaybeStart(); } else if (DUEL.pickPeer) mpMsg(DUEL.pickPeer, "dp", [id, peer]); toast("You picked " + famPeerName(peer), "The duel starts when both clans have picked.", 3); }
+function duelMaybeStart() { const h = DUEL.host; if (!h || h.ph !== 0 || !h.fa || !h.fb) return; h.ph = 1; h.t = Date.now() + DUEL_GET_READY; }
+function duelFinish(win) { const h = DUEL.host; if (!h || h.ph >= 3) return; h.ph = 3; h.win = win; h.t = Date.now() + DUEL_END; }
+function duelHostTick() { const h = DUEL.host; if (!h) return; const now = Date.now();
+  const gone = p => !p || !famHere(p); if (h.ph >= 0 && h.ph < 3 && (gone(h.peerB) && !FAM.rosters.get(h.b))) { DUEL.host = null; toast("The duel was called off", "The other clan left.", 3); return; }
+  if (h.ph === -1 && now > h.t) { DUEL.host = null; toast("No answer to your challenge", "", 3); return; }
+  if (h.ph === 0 && now > h.t) { DUEL.host = null; toast("The duel was called off", "Both clans have to pick a fighter within a minute.", 3); return; }
+  if (h.ph === 1 && (gone(h.fa) || gone(h.fb))) { DUEL.host = null; return; } if (h.ph === 1 && now > h.t) { h.ph = 2; h.t = now + DUEL_FIGHT; }
+  if (h.ph === 2) { if (gone(h.fa)) duelFinish(h.b); else if (gone(h.fb)) duelFinish(h.a); else if (now > h.t) { const hp = p => { if (p === mpMyPeer()) return player.hp / maxHp() * 100; const q = famPeers().find(x => x.peer === p); return q && q.presence ? +q.presence.dh || 0 : 0; }; duelFinish(hp(h.fa) >= hp(h.fb) ? h.a : h.b); } }
+  if (h.ph === 3 && now > h.t) DUEL.host = null; }
+/* everyone: follow the duel that's on (fighters go in, watchers can sit in the stands, the winner gets the land) */
+function duelTick(dt) { duelHostTick(); const D = duelHostSt(), me = mpMyPeer(), du = D && D.du;
+  if (du && du.ph >= 1 && !DUEL.mesh) duelMesh(); if (!du && DUEL.mesh && !DUEL.watching && !DUEL.me) { famDisposeMesh(DUEL.mesh); DUEL.mesh = null; }
+  const tellKey = du ? du.id + ":" + du.ph : ""; if (du && tellKey !== DUEL.told) { DUEL.told = tellKey; const A = famClanTitle(du.an), B = famClanTitle(du.bn);
+    if (du.ph === 1) toast("Duel: " + A + " vs " + B, famPeerName(du.fa) + " fights " + famPeerName(du.fb) + ". Watch from the stands: Play together (P), Watch the duel.", 6);
+    if (du.ph === 2 && (DUEL.me || DUEL.watching)) toast("Fight!", "", 1.5);
+    if (du.ph === 3) toast("The " + (du.win === du.a ? A : B) + " won the duel!", "They take all of the " + (du.win === du.a ? B : A) + "'s land.", 6); }
+  const fighter = du && du.ph >= 1 && du.ph <= 3 && (du.fa === me || du.fb === me);
+  if (fighter && !DUEL.me && du.ph < 3) { const A = duelArena(), side = du.fa === me ? -1 : 1; DUEL.back = DUEL.back || { x: player.x, y: player.y, z: player.z }; DUEL.me = { id: du.id, opp: du.fa === me ? du.fb : du.fa };
+    player.x = A.x + side * DUEL_R * 0.6; player.z = A.z; player.y = A.y + 1; player.fly = 0; player.face = side < 0 ? 0 : Math.PI; camSnap = true; player.hp = maxHp(); toast("You're fighting for your clan!", "First one down to 15% health loses. Nobody dies.", 5); }
+  if (DUEL.me && (!du || du.id !== DUEL.me.id || du.ph === 3)) { const lost = du && du.ph === 3 && du.win !== FAM.me?.id; if (du && du.ph === 3 && !DUEL.me.done) { DUEL.me.done = true; player.hp = maxHp(); toast(lost ? "You lost the duel" : "You won the duel!", lost ? "Good fight. You'll go back in a moment." : "Your clan takes their land!", 5); }
+    if (!du || du.id !== DUEL.me.id || Date.now() > du.t - 3000) { duelGoBack(); DUEL.me = null; } }
+  if (DUEL.me && du && du.ph === 2 && player.hp <= maxHp() * 0.15) { player.hp = maxHp() * 0.15; duelLoseMe(); }
+  if (du && du.ph === 3 && DUEL.seen !== du.id && FAM.me) { DUEL.seen = du.id; const loser = du.win === du.a ? du.b : du.a;
+    if (FAM.me.id === loser) { FAM.mine = FAM.mine.filter(p => p[0] < 2 || p[0] === 3); famBuildHud(); }   /* our banners come down */
+    else if (FAM.me.id === du.win && FAM.ro) { const r1 = v => Math.round(v * 10) / 10; let lb = FAM.banners.filter(b => b.fid === loser); const ls = FAM.banSeen && FAM.banSeen.get(loser); if (!lb.length && ls && performance.now() - ls.t < 60000) lb = ls.l; lb.forEach(b => { if (FAM.mine.length < FAM_PIECES) FAM.mine.push([b.home ? 6 : 5, r1(b.x), r1(b.y), r1(b.z), 0, Math.round(b.s * 100) / 100]); }); famBuildHud(); } }
+  if (DUEL.watching && !du) duelWatch(false); }
+function duelGoBack() { const b = DUEL.back; DUEL.back = null; if (!b) return; player.x = b.x; player.z = b.z; player.y = b.y; camSnap = true; }
+function duelWatch(on) { const A = duelArena(); if (on) { if (DUEL.me) return; duelMesh(); DUEL.back = { x: player.x, y: player.y, z: player.z }; const a = Math.random() * 6.283, r = DUEL_WALL + 5.2; player.x = A.x + Math.cos(a) * r; player.z = A.z + Math.sin(a) * r; player.y = A.y + 2.6; player.fly = 0; player.face = a + Math.PI; camSnap = true; DUEL.watching = true; try { $("mp").hidden = true; } catch (e) {} toast("You're in the stands", "Watch the duel. Play together (P), Leave the stands, takes you back.", 4); }
+  else { DUEL.watching = false; duelGoBack(); } mpRender(); }
+/* nobody dies in a duel: a bite that would take the fighter below 15% ends it instead */
+{ const _hh = MP_HANDLERS.h; MP_HANDLERS.h = (peer, d, st) => { if (DUEL.me && peer === DUEL.me.opp) { const D = duelHostSt(); if (!D || D.du.ph !== 2) return; const dmg = Math.max(0, Math.min(400, mpNum(d && d[0])));
+      if (player.hp - dmg <= maxHp() * 0.15) { player.hp = maxHp() * 0.15; duelLoseMe(); return; } } else if (DUEL.me) return;   /* only your opponent can hurt you in the arena */
+    return _hh(peer, d, st); }; }
+/* the arena wall: fighters stay in, everyone else stays out */
+function duelWallPush() { if (!DUEL.mesh || !DUEL.arena) return; const A = DUEL.arena, dx = player.x - A.x, dz = player.z - A.z, d = Math.hypot(dx, dz) || 0.001, r = 0.45 * (PST[player.stage].scale || 1);
+  if (DUEL.me) { const R = DUEL_WALL - 1 - r; if (d > R) { player.x = A.x + dx / d * R; player.z = A.z + dz / d * R; } }
+  else if (d < DUEL_WALL + 0.8 + r && player.y < A.y + 4) { const R = DUEL_WALL + 0.8 + r; player.x = A.x + dx / d * R; player.z = A.z + dz / d * R; }
+  if (DUEL.watching && d > DUEL_WALL + 1 && d < DUEL_WALL + 10) player.y = Math.max(player.y, A.y + 1 + Math.min(2, Math.floor((d - DUEL_WALL - 2) / 2.2)) * 1.4); }
+{ const _up2 = updatePlayer; updatePlayer = function (dt) { _up2(dt); try { duelWallPush(); } catch (e) {} }; }
+{ const _ft = famTick; famTick = function (dt) { _ft(dt); try { duelTick(dt); } catch (e) { console.warn("duel", e); } }; }
+/* cards: someone challenges us; pick our fighter */
+function duelCard() { const el = $("duelCard"); if (!el) return; const q = DUEL.ask && famNow() - DUEL.ask.t < 60000 ? DUEL.ask : null; if (DUEL.ask && !q) { mpMsg(DUEL.ask.peer, "dn", [DUEL.ask.id]); DUEL.ask = null; }
+  el.innerHTML = ""; el.hidden = !q && !DUEL.pickFor; if (el.hidden) return;
+  if (q) { el.append(famEl("p", "", "The " + famClanTitle(q.an) + " challenges your clan to a duel! The winner takes all of the loser's land, home included.")); const y = famEl("button", "", "Accept"); y.onclick = () => duelAnswer(true); const n = famEl("button", "ghost", "No thanks"); n.onclick = () => duelAnswer(false); el.append(y, n); return; }
+  const ro = FAM.ro; if (!ro) { DUEL.pickFor = null; el.hidden = true; return; } el.append(famEl("p", "", "Who fights for the " + famClanTitle(ro.name) + "?"));
+  ro.mem.forEach(m => { const b = famEl("button", "", famPeerName(m[0]) + (m[0] === mpMyPeer() ? " (you)" : "") + (m[3] ? " · " + m[3] : "")); b.onclick = () => duelPick(m[0]); el.append(b); }); }
+{ const _p = famPanel; famPanel = function () { _p(); const box = $("famBox"); if (!box || box.hidden) return; const D = duelHostSt();
+    if (D && D.du.ph >= 1 && D.du.ph <= 2) { if (box.querySelector(".duelRow")) return; const r = famEl("div", "famRow2 duelRow"); r.append(famEl("b", "", "Duel: " + famClanTitle(D.du.an) + " vs " + famClanTitle(D.du.bn)));
+      if (!DUEL.me) { const w = famEl("button", "", DUEL.watching ? "Leave the stands" : "Watch the duel"); w.onclick = () => duelWatch(!DUEL.watching); r.append(w); } box.prepend(r); }
+    else if (DUEL.watching && !box.querySelector(".duelRow")) { const r = famEl("div", "famRow2 duelRow"); const w = famEl("button", "", "Leave the stands"); w.onclick = () => duelWatch(false); r.append(w); box.prepend(r); } }; }
+MP.rowBtns.push((peer, st, li) => { const f = mpFamOf(st); if (!FAM.ro || !f || f[5] !== peer || f[0] === FAM.ro.id) return; const busy = !!duelHostSt(); const b = famEl("button", "mpMute", DUEL.host && DUEL.host.peerB === peer && DUEL.host.ph < 1 ? "Challenged" : "Challenge to a duel"); b.disabled = busy; b.onclick = () => duelChallenge(peer, st); li.append(b); });
+(function duelUI() { const c = document.createElement("div"); c.id = "duelCard"; c.className = "plate"; c.hidden = true; document.body.append(c); c.addEventListener("pointerdown", e => e.stopPropagation());
+  const css = document.createElement("style"); css.textContent = "#duelCard{position:fixed;left:50%;top:150px;transform:translateX(-50%);z-index:31;width:min(460px,calc(100% - 32px));padding:14px 18px;text-align:center}#duelCard[hidden]{display:none}#duelCard p{margin:0 0 10px;font-size:15px}#duelCard button{margin:4px}"; document.head.append(css);
+  setInterval(() => { try { duelCard(); } catch (e) {} }, 1000); })();
+Object.assign(window.__fam, { DUEL, duelChallenge, duelAnswer, duelPick, duelWatch, duelArena, duelHostSt });
+
+/* ---------- Messengers (Petra 2026-12-01) ----------
+   The founder, Second-in-command or an Elder writes a short letter to any player in the room and hands it to one of the clan's Messengers.
+   While carrying it the Messenger is on duty: a glowing scroll floats over them, nobody can bite them (except in a duel) and they can't bite players.
+   Walking up to the player the letter is for delivers it, and duty ends. lt = [player the letter is for] in the Messenger's presence. */
+const FAM_LETTER_MAX = 140;
+const famCanWrite = () => !!FAM.ro || !!(FAM.me && (FAM.me.job === "Second-in-command" || FAM.me.job === "Elder"));
+MP.stateHooks.push(st => { st.lt = FAM.letter ? [FAM.letter.to] : null; });
+const famOnDuty = st => Array.isArray(st && st.lt) && typeof st.lt[0] === "string";
+function famSendLetter(to, messenger, text) { text = mpFilter(mpClean(text, FAM_LETTER_MAX)).trim(); if (!text || !famCanWrite() || !famHere(to)) return false; if (mpPersonal && mpPersonal(text)) { toast("Letters can't have personal info", "", 3); return false; }
+  const lid = famNewId(), me = mpMyPeer(), pack = [lid, to, text, FAM.me.name, mpClean(MP.name, 16) || "Someone"]; if (messenger === me) famTakeLetter(pack); else mpMsg(messenger, "lw", pack);
+  toast("Letter sent with " + famPeerName(messenger), "It goes to " + famPeerName(to) + ".", 3); return true; }
+function famTakeLetter(d) { FAM.letter = { lid: String(d[0]).slice(0, 12), to: String(d[1]), text: mpFilter(mpClean(d[2], FAM_LETTER_MAX)), clan: famClanName(d[3]), from: mpFilter(mpClean(d[4], 16)), t: famNow() };
+  toast("You have a letter to carry", "Bring it to " + famPeerName(FAM.letter.to) + ". You're on duty: nobody can bite you, and you can't bite players.", 6); }
+MP_HANDLERS.lw = (peer, d, st) => { if (!Array.isArray(d) || !FAM.me || FAM.me.job !== "Messenger" || !mpSameFam(st)) return; if (FAM.letter) { toast("You're already carrying a letter", "", 3); return; } famTakeLetter(d); };
+MP_HANDLERS.ld = (peer, d, st) => { if (!Array.isArray(d) || !(famOnDuty(st) || famNow() - (FAM.dutyT.get(peer) || -1e9) < 15000)) return; FAM.dutyT.delete(peer); const el = $("famLetter"); el.innerHTML = ""; el.hidden = false;
+  el.append(famEl("div", "famLetHead", "A letter from " + mpFilter(mpClean(d[2], 16)) + " of the " + famClanTitle(famClanName(d[1]))), famEl("p", "famLetText", mpFilter(mpClean(d[0], FAM_LETTER_MAX))), famEl("div", "famSub", "Carried by " + famStName(st)));
+  const b = famEl("button", "", "Close"); b.onclick = () => { el.hidden = true; }; el.append(b); };
+function famLetterTick() { const L = FAM.letter; if (!L) return; if (!FAM.me || FAM.me.job !== "Messenger") { FAM.letter = null; return; }
+  if (!famHere(L.to)) { FAM.letter = null; toast("Your letter can't be delivered", famPeerName(L.to) + " left the room.", 4); return; }
+  const o = MP.others.get(L.to); if (!o || !o.st || !o.st.pl || o.gx == null || !started) return; if (Math.hypot(o.gx - player.x, o.gz - player.z) < 6 + 2 * famMyH()) { mpMsg(L.to, "ld", [L.text, L.clan, L.from]); FAM.letter = null; toast("Letter delivered!", "You're off duty.", 3); } }
+/* nobody bites a Messenger on duty (except in a duel), and a Messenger on duty doesn't bite players */
+{ const _h = mpTryHit; mpTryHit = function (m, reach, s) { if (FAM.letter && !DUEL.me) return false; const _sf = mpSameFam; mpSameFam = st => _sf(st) || (famOnDuty(st) && !DUEL.me); try { return _h(m, reach, s); } finally { mpSameFam = _sf; } }; }
+{ const _hh = MP_HANDLERS.h; MP_HANDLERS.h = (peer, d, st) => { if (FAM.letter && !DUEL.me) return; return _hh(peer, d, st); }; }
+/* the glowing scroll over a Messenger on duty */
+FAM.scrolls = new Map(); FAM.dutyT = new Map();   /* when each Messenger was last seen on duty (their letter can arrive just after their duty ends) */
+function famScrollMesh() { const g = new THREE.Group(), paper = new THREE.MeshBasicMaterial({ color: 0xfff1c4 }), rod = new THREE.MeshBasicMaterial({ color: 0xb9873a });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(.16, .16, .7, 14), paper); body.rotation.z = Math.PI / 2; g.add(body); [-1, 1].forEach(sd => { const k = new THREE.Mesh(new THREE.SphereGeometry(.07, 8, 6), rod); k.position.x = sd * .4; g.add(k); });
+  const c = document.createElement("canvas"); c.width = c.height = 64; const x = c.getContext("2d"), gr = x.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, "rgba(255,230,140,.9)"); gr.addColorStop(1, "rgba(255,200,80,0)"); x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); glow.scale.set(1.8, 1.8, 1); g.add(glow); return g; }
+function famScrollTick() { const seen = new Set(), t = performance.now() / 1000;
+  MP.others.forEach((o, peer) => { if (o.st && famOnDuty(o.st)) FAM.dutyT.set(peer, famNow()); if (!o.st || !famOnDuty(o.st) || !o.tag || !o.api) return; seen.add(peer); let g = FAM.scrolls.get(peer); if (!g) { g = famScrollMesh(); scene.add(g); FAM.scrolls.set(peer, g); }
+    const d = camera.position.distanceTo(o.tag.position), k = Math.max(0.6, d * 0.03); g.position.copy(o.tag.position); g.position.y += d * 0.06 + 0.5 * k + Math.sin(t * 2) * 0.1 * k; g.scale.setScalar(k); g.rotation.y = t; });
+  if (FAM.letter && started) { seen.add("me"); let g = FAM.scrolls.get("me"); if (!g) { g = famScrollMesh(); scene.add(g); FAM.scrolls.set("me", g); } const k = Math.max(0.6, famMyH() * 0.4); g.position.set(player.x, player.y + famMyH() + 1 + k, player.z); g.scale.setScalar(k); g.rotation.y = t; }
+  [...FAM.scrolls.keys()].forEach(k => { if (!seen.has(k)) { const g = FAM.scrolls.get(k); famDisposeMesh(g); FAM.scrolls.delete(k); } }); }
+{ const _ft = famTick; famTick = function (dt) { _ft(dt); try { famLetterTick(); famScrollTick(); } catch (e) { console.warn("letters", e); } }; }
+/* the messenger sees where to go on the map */
+{ const _dm = drawMap; drawMap = function () { _dm(); const L = FAM.letter; if (!L || !MP.room) return; try { const o = MP.others.get(L.to); if (!o || o.gx == null) return;
+    const cv2 = $("mapCv"), W = cv2.width, Hh = cv2.height, g = cv2.getContext("2d"), k = Math.min(W / MW, Hh / MH), ox = (W - MW * k) / 2, oy = (Hh - MH * k) / 2, x = ox + (o.gx - MAP.x0) / MAP.px * k, y = oy + (o.gz - MAP.z0) / MAP.px * k;
+    g.fillStyle = "#fff1c4"; g.strokeStyle = "#b9873a"; g.lineWidth = 3; g.beginPath(); g.arc(x, y, 8, 0, 7); g.fill(); g.stroke(); g.font = "700 13px 'Nunito Sans', sans-serif"; g.textAlign = "center"; g.fillStyle = "#fff1c4"; g.fillText("Letter for " + famPeerName(L.to), x, y - 13); } catch (e) {} }; }
+/* writing a letter (panel) */
+function famLetterOpen() { const el = $("famWrite"); el.hidden = false; const ro = famMyRoster(), me = mpMyPeer(); const ms = ro ? ro.mem.filter(m => m[3] === "Messenger" && famHere(m[0])) : [];
+  const to = $("famWriteTo"), by = $("famWriteBy"); to.innerHTML = ""; by.innerHTML = ""; famPeers().forEach(p => { const o = famEl("option", "", famStName(p.presence || {})); o.value = p.peer; to.append(o); }); ms.forEach(m => { const o = famEl("option", "", famPeerName(m[0]) + (m[0] === me ? " (you)" : "")); o.value = m[0]; by.append(o); });
+  $("famWriteNote").textContent = !ms.length ? "Your clan has no Messenger in this room. Someone needs the Messenger job first." : !to.children.length ? "There's no one else in the room to write to." : ""; $("famWriteGo").disabled = !ms.length || !to.children.length; $("famWriteTxt").value = ""; }
+{ const _p = famPanel; famPanel = function () { _p(); const box = $("famBox"); if (!box || box.hidden || !FAM.me || !famCanWrite() || box.querySelector(".famWriteBtn")) return; const b = famEl("button", "mpMute famWriteBtn", "Write a letter"); b.onclick = famLetterOpen; const last = box.lastElementChild; if (last) last.prepend(b); else box.append(b); }; }
+(function famLetterUI() { const css = document.createElement("style");
+  css.textContent = "#famLetter,#famWrite{position:fixed;left:50%;top:90px;transform:translateX(-50%);z-index:33;width:min(440px,calc(100% - 32px));padding:18px 20px;text-align:center;background:linear-gradient(#fff6d8,#f1dfa8);color:#3a2a10;border-radius:14px;box-shadow:0 10px 30px rgba(0,0,0,.45)}#famLetter[hidden],#famWrite[hidden]{display:none}.famLetHead{font-weight:700;margin-bottom:8px}.famLetText{font:600 17px 'Nunito Sans',sans-serif;white-space:pre-wrap;margin:0 0 10px}#famWrite textarea{width:100%;box-sizing:border-box;min-height:80px;margin:6px 0;border-radius:8px;padding:8px;font:600 15px 'Nunito Sans',sans-serif}#famWrite label{display:block;margin:4px 0;text-align:left}#famWrite .famSub,#famLetter .famSub{color:#5a4520;opacity:1}";
+  document.head.append(css);
+  const L = document.createElement("div"); L.id = "famLetter"; L.hidden = true; document.body.append(L);
+  const W = document.createElement("div"); W.id = "famWrite"; W.hidden = true; W.innerHTML = '<div class="famLetHead">Write a letter</div><label>To: <select id="famWriteTo"></select></label><label>Messenger: <select id="famWriteBy"></select></label><textarea id="famWriteTxt" maxlength="140" placeholder="Your message (140 letters)"></textarea><div class="famSub" id="famWriteNote"></div><button id="famWriteGo">Send with the Messenger</button> <button id="famWriteNo" class="ghost">Cancel</button>';
+  document.body.append(W); W.addEventListener("keydown", e => { e.stopPropagation(); if (e.key === "Escape") W.hidden = true; }); [L, W].forEach(x => x.addEventListener("pointerdown", e => e.stopPropagation()));
+  $("famWriteGo").onclick = () => { if (famSendLetter($("famWriteTo").value, $("famWriteBy").value, $("famWriteTxt").value)) W.hidden = true; }; $("famWriteNo").onclick = () => { W.hidden = true; }; })();
+Object.assign(window.__fam, { famSendLetter, famOnDuty });
 
 /* ---------- Play together: the MARKET (Petra 2026-11-28) ----------
    Players put up creatures (save slots) and species unlocks. Each listing asks for coins, or for a species in exchange, or either.
