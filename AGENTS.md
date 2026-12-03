@@ -97,6 +97,12 @@ More detail: `server/README.md`.
 - Loading screen (Petra, 2026-12-03): `head.html` holds an overlay `#wbLoad` with a loading bar and a 2D Petirretti drawn in SVG (made by `ld/gen_pet.py` in the source folder). It animates only CSS transforms and opacity, so it keeps moving while the game script blocks. `build.py` puts `dbase_block.html` at the `<!--WB_DBASE-->` marker, after the loading screen. `perf.js` calls `WB_LOAD_DONE()` after the first frame; the bar's length comes from the last load time (`wildborn-loadms`).
 - `perf.js` keeps every three.js shader program for the whole visit (`keepPrograms`), and `magic.js` prebuilds the spell programs a few seconds into play (`MG_WARM`). Spell effects throw their materials away, so without this every cast rebuilt its shaders.
 
+## Painted fur (Petra, 2026-12-03)
+
+- Furry creatures use painted fur instead of tufts: the fur is drawn into the skin's colour and shape (no separate strands), which cuts triangles a lot (Sibure about 1.9M to 0.2M). `?tufts` in the URL shows the old tufts.
+- It is applied to the built file by `creature-game/fur-src/patch.py` in the project files (run after `build.py`: `python3 patch.py index.html out.html`). Until it is moved into the source pieces, every rebuild of `index.html` must run it again, or the fur goes back to tufts.
+- Per-creature shagginess / fur length: `FT_STYLE` (ftstyle.js). Myntisa keeps simplified old tufts. The six feather-fur creatures (Yfiku, Aphivi, Yxiyna, Lilivaba, Dispa, Heratitha) keep their own feathers as very simple shapes (Petra's choice).
+
 ## Keeping this file up to date
 
 When you learn something a future agent would otherwise have to ask Petra again (a new rule, a deploy step, a gotcha), add it here in the same pull request, or suggest the addition to Petra.
