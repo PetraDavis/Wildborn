@@ -68,6 +68,15 @@ More detail: `server/README.md`.
 - Anything that moves coins or creatures between players must be safe if a player leaves halfway: hold the payment first, and give it back if the other side never answers.
 - Save slots are in `localStorage` (`slotKey(n)`, plus `-magic`, `-god` and `-unlit` keys). When a creature moves between players, write or remove all four keys. The Unlit path is saved like godhood: slot field `unlit = { step, quest }`, and `path` ("god" or "unlit") says which path came first. Market items carry it as `ud` and `pa`.
 
+## Families and clans (Petra, 2026-12-01)
+
+- Source piece `mpfamily.js` is built from five parts: `famflag.js famcore.js famworld.js famui.js famwar.js` (copies in the project files `creature-game/family-src/`, with the Playwright tests `t1.js`/`t2.js`). Chat bubbles live in `mpchat.js`.
+- A family lives in the room: leaving the room leaves it, dying or the menu doesn't. No server logic: the founder's presence `fr` is the roster, members send `fam`, built pieces travel in `fb`. A player is only in a family if a founder's roster lists them. Max 12 members.
+- The founder names the clan like a last name; the game adds " clan". Flags are presets (16 designs, 32 emblems, 16 colours). Roles are labels on the name tag: Mom, Dad, Parent, Child, Big/Little sibling, Grandparent, Aunt, Uncle, Cousin.
+- Jobs (one each; founder can change): Second-in-command (max 1, invites and removes), Elder (approves requests, writes letters), Guard (+10% attack), Scout (faster, more stamina), Healer (max 2, hold X), Forager (extra food), Spellcaster (title, magic creatures only), Messenger (carries letters; can't be bitten or bite while on duty, except in a duel).
+- Building (` key): walls, doors, banners, beds; 40 pieces each; size follows the builder's height; no building in the Market hall. Walls block everyone but family and allowed players. Home banner = 60 m land, extra banners 30 m each (touch own land, no overlap, max 8, min 12x founder height, none within 80 m of the Market hall).
+- Raids knock down banners (never the home banner). Duels happen in an arena off the map; nobody dies (15% health loses); the winner takes all the loser's land.
+
 ## Titles (Petra, 2026-11-29)
 
 - A player's godhood / Unlit / halfling title shows as a gold line under their name tag for other players (presence field `tt`).
