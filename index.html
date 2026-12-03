@@ -46420,6 +46420,12 @@ function netLobby() { if (NET.lobbyObj) return NET.lobbyObj; const lobby = netRo
 /* after signing in, start the lobby the same way mp.js does at load */
 function netLobbyStart(room) { try { if (MP.lobby) return; MP.lobby = room; MP.ok = true; room.onPeers(() => { if (!$("mp").hidden) mpRenderList(); }, () => {}); mpLobbyPresence(); } catch (e) { console.warn("net lobby", e); } }
 /* the game's code asks window.claude.use("room"), exactly like inside Claude: it gets the lobby once the player is signed in */
+/* FASTER SIGN-IN (Petra 2026-12-03: "the sign in and create account screen is really slow"): while the sign-in screen covers everything, the game
+   world behind it isn't drawn or moved at all, so typing and the buttons answer at once. It draws one picture first, then waits; it carries on after sign-in. */
+if (netOn() && typeof frame === "function") { const _frame = frame; let gateDrawn = false;
+  frame = function (now, fixedDt, noDraw) { const g = document.getElementById("netGate");
+    if (g && !g.hidden && !TEST && gateDrawn) { requestAnimationFrame(frame); last = now || performance.now(); return; }
+    gateDrawn = !!(g && !g.hidden); return _frame(now, fixedDt, noDraw); }; }
 if (netOn()) { window.claude = { use: async n => n !== "room" ? null : NET.name ? netLobby() : new Promise(ok => NET.lobbyWait.push(ok)) };
   NET.lobbyWait.push(netLobbyStart); netConnect(); }
 /* ---------- the sign-in box in the Play together panel ---------- */
@@ -51215,6 +51221,9 @@ self.WB_HUNTERS = { spawnAll() { PACKS.length = 0; const caves = SHELTERS.filter
   if (!TEST) requestAnimationFrame(tick);
   self.WB_SPEED = { scan, farCull, tick, keepPrograms, modeTick, dbg: () => [...seen].filter(([o,r])=>r.state!=='chunked'&&o.count>200).map(([o,r])=>r.state+' n'+o.count+' moves'+(r.moves||0)+' tris'+((o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3|0)+' '+(o.parent&&o.parent.name||'')+' vis'+o.visible), stats: () => ({ batches: [...seen.values()].filter(r => r.state === "chunked").length, squares: live.length, shown: live.filter(c => c.visible).length, pixelRatio: pr }) };
 })();
+
+/* loading screen (head.html): hide it once the first real picture of the world has been drawn */
+(function () { if (typeof WB_LOAD_DONE !== "function") return; let n = 0; const wait = () => { n++; if (renderer.info.render.frame > 0 || n > 600) requestAnimationFrame(() => WB_LOAD_DONE()); else requestAnimationFrame(wait); }; try { WB_LOAD_STEP("Almost ready..."); } catch (e) {} requestAnimationFrame(wait); })();
 
 })();
 </script>
